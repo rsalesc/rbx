@@ -180,7 +180,7 @@ async def test_picture_macros_whose_static_read_is_unsafe_stay_unexpanded(
         assert 'Enviar' not in legend
         assert r'\verb|\ratingstar|' in legend
         # The one safe macro is still expanded and labeled.
-        assert r'get \tikzsetnextfilename{legend_' in legend
+        assert r'get \tikzexternalenable\tikzsetnextfilename{legend_' in legend
 
         assert 'Not expanding these TikZ-drawing macros' in out
         for name in (r'\pdot', r'\pkgbutton', r'\strButton'):

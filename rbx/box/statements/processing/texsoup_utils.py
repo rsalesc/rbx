@@ -54,11 +54,23 @@ def inject_in_preamble(soup: TexNode, latex_code: str):
         soup.insert(0, TexSoup(latex_code))
 
 
+# Externalization is off for the whole document and on only around the
+# pictures `label_tikz_pictures` wraps (#1050). TikZ externalizes a picture by
+# reading ahead for a literal `\end{tikzpicture}`, which anything that opens
+# and closes a picture in different macros never has: every tcolorbox since
+# tcolorbox 6.3, or a `\newenvironment` wrapping `tikzpicture`.
 EXTERNALIZATION_PREAMBLE = f"""
 \\usepackage{{tikz}}
 \\usetikzlibrary{{external}}
 \\tikzexternalize[prefix={EXTERNALIZATION_DIR}]
+\\AtBeginDocument{{\\tikzexternaldisable}}
 """
+
+# What `label_tikz_pictures` puts around each picture, and
+# `substitute_labeled_tikz_pictures` takes off. The `{}` keeps the control
+# word from swallowing the space after an inline picture.
+EXTERNALIZE_ON = '\\tikzexternalenable'
+EXTERNALIZE_OFF = '\\tikzexternaldisable{}'
 
 
 def inject_externalization_for_tikz(soup: TexNode):
@@ -685,19 +697,28 @@ def label_tikz_pictures(text: str, prefix: str = 'figure') -> str:
     """``text`` with a ``\\tikzsetnextfilename{<prefix>_<i>}`` before every
     unlabeled top-level picture, so ``\\tikzexternalize`` names its PDF.
     ``i`` counts every top-level picture, labeled or not. Returned unchanged
-    when there is nothing to label."""
+    when there is nothing to label.
+
+    Every labeled picture -- the setter's own labels too -- is also wrapped in
+    ``EXTERNALIZE_ON``/``EXTERNALIZE_OFF``, since the compile externalizes
+    nothing else (``EXTERNALIZATION_PREAMBLE``)."""
     if 'tikzpicture' not in text:
         return text
     escaped = escape_for_texsoup(text)  # same length: positions carry over
     soup = parse_latex(escaped)
     edits: List[Tuple[int, int, str]] = []
     for i, node in enumerate(get_top_level_tikz_nodes(soup, escaped)):
-        if get_tikz_node_label(node):
-            continue
         position = getattr(node, 'position', None)
         if position is None or not text.startswith('\\begin', position):
             continue
-        edits.append((position, position, f'\\tikzsetnextfilename{{{prefix}_{i}}}'))
+        label = get_tikz_node_label(node)
+        start = getattr(label[0], 'position', None) if label else position
+        end = _picture_end(escaped, node)
+        if start is None or end is None or text.startswith(EXTERNALIZE_OFF, end):
+            continue
+        new_label = '' if label else f'\\tikzsetnextfilename{{{prefix}_{i}}}'
+        edits.append((start, start, EXTERNALIZE_ON + new_label))
+        edits.append((end, end, EXTERNALIZE_OFF))
     return _splice(text, edits)
 
 
@@ -709,6 +730,9 @@ def substitute_labeled_tikz_pictures(
     :func:`figure_placement` says. The inverse of :func:`label_tikz_pictures`."""
     if 'tikzsetnextfilename' not in text:
         return text
+    # The externalization markers go first: no target knows them, and left in
+    # they would read as text sharing the figure's paragraph.
+    text = text.replace(EXTERNALIZE_ON, '').replace(EXTERNALIZE_OFF, '')
     escaped = escape_for_texsoup(text)  # same length: positions carry over
     soup = parse_latex(escaped)
     edits: List[Tuple[int, int, str]] = []

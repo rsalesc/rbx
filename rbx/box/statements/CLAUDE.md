@@ -236,6 +236,14 @@ externalize path the engine first makes every picture visible there:
 - `render.externalize_blocks` rewrites `\tikz[...]{...}` / `\tikz ...;` as the
   `tikzpicture` it is (`texsoup_utils.normalize_tikz_commands`), then labels.
   Pictures inside a definition's body are never labeled: they are templates.
+- **Only labeled pictures are externalized (#1050).** `EXTERNALIZATION_PREAMBLE`
+  turns externalization off at `\begin{document}`, and `label_tikz_pictures`
+  wraps every labeled picture (the setter's own labels too) in
+  `\tikzexternalenable ... \tikzexternaldisable{}`; substitution strips the
+  markers first. TikZ externalizes by reading ahead for a literal
+  `\end{tikzpicture}`, so anything that opens and closes a picture in different
+  macros -- every tcolorbox since 6.3 (TL2025+; TL2024's 6.2 only for `enhanced`),
+  a `\newenvironment` wrapping `tikzpicture` -- failed the whole compile.
 - Labeling and substitution are **splices at TexSoup positions**
   (`label_tikz_pictures`, `substitute_labeled_tikz_pictures`), never a soup
   printed back: TexSoup prints `\def\foo#1{x}` as `\def\foo{#1}{x}`. Extents are
