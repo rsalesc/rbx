@@ -33,7 +33,7 @@ Read this before touching anything, because the mechanics decide what is safe.
   `min_version`. Tags are annotated and unprefixed (`tag_format = "$version"`),
   so the tag is `0.38.1`, not `v0.38.1`.
 - **On current `main` there is no release CI.** Releases are cut manually from
-  a local checkout with `mise run release` (bump + push tags + PyPI +
+  a local checkout with `mise run release` (bump + push the tag + PyPI +
   schemas), or its pieces: `mise run bump`, `mise run publish`,
   `mise run publish-schemas`. The tag-push trigger in
   `.github/workflows/release.yml` is deliberately commented out.
@@ -127,8 +127,13 @@ anyway so a stray `feat:` in the cherry-pick cannot produce `0.39.0`:
 
 ```bash
 cz bump --increment PATCH
-git push && git push --tags
+git push --atomic origin HEAD "refs/tags/$(cz version -p)"
 ```
+
+`cz version -p` prints the version the bump wrote, which is also the tag name,
+since tags have no `v` prefix. Push that one tag by name: `--tags` would
+publish every local tag, including backup tags you never meant to share.
+`--atomic` pushes the commit and the tag together or not at all.
 
 The bump also rewrites `min_version` in the default preset to `0.38.1`, which
 is correct for that line.
@@ -142,7 +147,7 @@ is correct for that line.
 ### 5. Publish, in whichever mode the pre-flight established
 
 - **Old tag-triggered CI is live** (any line before the trigger was disabled):
-  the `git push --tags` above already started it. Do nothing else; watch the
+  the tag push in step 4 already started it. Do nothing else; watch the
   run.
 - **No release CI at that tag**: publish by hand from the branch checkout with
   `mise run publish`.
