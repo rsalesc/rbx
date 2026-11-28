@@ -16,7 +16,7 @@ Any argument this script does not recognize is forwarded to `cz bump` verbatim.
 import argparse
 import subprocess
 import sys
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 INCREMENTS = ['MAJOR', 'MINOR', 'PATCH']
 
@@ -60,6 +60,49 @@ def _run(cmd: List[str]) -> None:
     res = subprocess.run(cmd)
     if res.returncode != 0:
         sys.exit(res.returncode)
+
+
+def _git(args: List[str]) -> Optional[str]:
+    res = subprocess.run(['git', *args], capture_output=True, text=True)
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def _push_target() -> Tuple[str, str]:
+    """Where a bare `git push` would send HEAD: the branch's upstream.
+
+    Returns `(remote, refspec)`; without an upstream, the same-named branch on
+    origin.
+    """
+    branch = _git(['symbolic-ref', '--short', 'HEAD'])
+    remote = _git(['config', '--get', f'branch.{branch}.remote']) if branch else None
+    merge = _git(['config', '--get', f'branch.{branch}.merge']) if branch else None
+    if remote and merge:
+        return remote, f'HEAD:{merge}'
+    return 'origin', 'HEAD'
+
+
+def push_release(tag: str) -> None:
+    """Push the bump commit and its tag -- and nothing else.
+
+    Not `git push --tags`: that pushes *every* local tag, so one stray tag
+    (a backup tag on commits no remote branch has) makes pre-commit run the
+    pre-push hooks for it. `commitizen-branch` always checks
+    `origin/HEAD..HEAD`, which is empty once the bump itself is pushed, so the
+    push fails after the version tag is already public -- and the release stops
+    before publishing (2.8.0 and 2.8.3). `--atomic` lands commit and tag
+    together or not at all.
+    """
+    head = _git(['rev-parse', 'HEAD'])
+    tagged = _git(['rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}'])
+    if head is None or tagged != head:
+        print(
+            f'Expected the bump to tag HEAD as {tag}, but it did not; '
+            'push the commit and tag by hand.',
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    remote, head_refspec = _push_target()
+    _run(['git', 'push', '--atomic', remote, head_refspec, f'refs/tags/{tag}'])
 
 
 def main() -> None:
@@ -135,8 +178,8 @@ def main() -> None:
 
     _run(['cz', 'bump', *bump_args])
     if not args.no_push:
-        _run(['git', 'push'])
-        _run(['git', 'push', '--tags'])
+        # tag_format is "$version", so the tag is the version the bump wrote.
+        push_release(_current_version())
 
 
 if __name__ == '__main__':
