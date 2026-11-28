@@ -187,11 +187,16 @@ class PolygonPackager(BasePackager):
         testcase_entries: List[GenerationTestcaseEntry],
         main_language: Optional[str] = None,
         cms: bool = False,
+        export_blocks: Optional[bool] = None,
     ):
         super().__init__(testcase_entries)
         self.main_language = main_language
         # Also ship what only CMS's Polygon importer reads (`--cms`).
         self.cms = cms
+        # Whether anything reads the statement blocks after the build: the API
+        # upload and `--validate-statement` do, the zip never does. Unset, it
+        # is "unless `--cms`", which is all `rbx contest package polygon` needs.
+        self.export_blocks = not cms if export_blocks is None else export_blocks
 
     @classmethod
     def task_types(cls) -> List[TaskType]:
@@ -201,6 +206,13 @@ class PolygonPackager(BasePackager):
         # Polygon consumes structured blocks, so TikZ is externalized (uploaded
         # as PDF resources) and macros are extracted (to expand non-Polygon
         # commands out of the blocks). Forced at export — not user schema.
+        #
+        # Skipped when nothing will read the blocks (`--cms`, which ships the
+        # PDF): CMS then gets the PDF `rbx st b` builds, not one rebuilt under
+        # `\tikzexternalize`, which every TikZ-drawn box (tcolorbox) has to be
+        # shielded from.
+        if not self.export_blocks:
+            return []
         return [
             rbxToTeX(type=ConversionType.rbxToTex, externalize=True),
             TexToPDF(type=ConversionType.TexToPDF, externalize=True, demacro=True),
