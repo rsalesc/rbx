@@ -18,7 +18,7 @@ from rbx.box.packaging.moj import statement as moj_statement
 from rbx.box.packaging.moj.packager import JudgeCalibrated, MojPackager
 from rbx.box.schema import PointsScoring, ScoreType, TaskType
 from rbx.box.scoring.dependencies import Aggregation, DependencyPolicy
-from rbx.box.statements.schema import ConversionType, StatementType
+from rbx.box.statements.schema import ConversionType, Statement, StatementType
 from tests.rbx.box.packaging.moj.conftest import (
     CHECKER,
     EN_AND_PT_BLOCKS,
@@ -327,15 +327,35 @@ def test_display_title_uses_the_package_title(testing_pkg, tmp_path):
 def test_display_title_reports_an_ambiguous_title(testing_pkg, tmp_path):
     # Resolution goes through naming.get_problem_title, so several titles with no
     # statement to disambiguate them is a clear error rather than an arbitrary pick --
-    # the same behavior the BOCA packager has.
+    # the same behavior the BOCA packager has. Only a Portuguese title settles it
+    # (see below), and there is none here.
+    testing_pkg.add_file('check.cpp').write_text(CHECKER)
+    testing_pkg.set_checker('check.cpp')
+    testing_pkg.add_solution('sol.cpp', outcome='accepted').write_text('int main(){}\n')
+    testing_pkg.yml.titles = {'en': 'Sum of Two', 'es': 'Suma de Dos'}
+    testing_pkg.save()
+
+    with pytest.raises(typer.Exit):
+        run_packager(testing_pkg, tmp_path, build_entries(tmp_path, ['samples']))
+
+
+def test_display_title_without_a_statement_prefers_the_portuguese_title(
+    testing_pkg, tmp_path
+):
+    # The rule that picks the main statement picks the title: MOJ serves
+    # `display_title` as Portuguese.
     testing_pkg.add_file('check.cpp').write_text(CHECKER)
     testing_pkg.set_checker('check.cpp')
     testing_pkg.add_solution('sol.cpp', outcome='accepted').write_text('int main(){}\n')
     testing_pkg.yml.titles = {'en': 'Sum of Two', 'pt': 'Soma de Dois'}
     testing_pkg.save()
 
-    with pytest.raises(typer.Exit):
-        run_packager(testing_pkg, tmp_path, build_entries(tmp_path, ['samples']))
+    into_path = run_packager(
+        testing_pkg, tmp_path, build_entries(tmp_path, ['samples'])
+    )
+
+    meta = json.loads((into_path / '.moj-meta.json').read_text())
+    assert meta['display_title'] == 'Soma de Dois'
 
 
 def test_display_title_falls_back_to_the_problem_name(moj_package):
@@ -1374,3 +1394,48 @@ def test_a_translation_failing_the_gate_names_itself(
     with pytest.raises(typer.Exit):
         run_packager(testing_pkg, tmp_path, build_entries(tmp_path, ['samples']))
     assert 'en' in capsys.readouterr().out
+
+
+# -- statements MOJ cannot ship ----------------------------------------------
+
+
+def test_builds_only_the_statements_it_ships(testing_pkg, monkeypatch):
+    # `run_packager` builds a PDF of every language `languages()` names. A
+    # language MOJ has no slot for would only cost a pdflatex run -- or fail the
+    # whole build, as a Russian statement does under rbx's template.
+    minimal_package(testing_pkg)
+    with_statements(
+        testing_pkg, monkeypatch, MULTILANG_BLOCKS, languages=('pt', 'en', 'es', 'ru')
+    )
+
+    packager = MojPackager([], timing_mode=JudgeCalibrated())
+
+    assert packager.languages() == ['pt', 'en', 'es']
+
+
+def test_a_pdf_statement_is_skipped_with_a_reason(testing_pkg, tmp_path, capsys):
+    # MOJ's Markdown is converted from rbxTeX blocks, which a PDF statement --
+    # what a Polygon import falls back to -- does not have.
+    minimal_package(testing_pkg)
+    testing_pkg.add_file('statement/statement-en.pdf').write_bytes(b'%PDF-1.4\n')
+    testing_pkg.yml.statements = [
+        Statement(
+            language='en',
+            file=pathlib.Path('statement/statement-en.pdf'),
+            type=StatementType.PDF,
+        )
+    ]
+    testing_pkg.yml.titles = {'en': 'Sum', 'pt': 'Soma'}
+    testing_pkg.save()
+
+    into_path = run_packager(
+        testing_pkg, tmp_path, build_entries(tmp_path, ['samples'])
+    )
+
+    assert 'ainda não disponível' in (into_path / 'docs' / 'enunciado.md').read_text()
+    meta = json.loads((into_path / '.moj-meta.json').read_text())
+    assert meta['display_title'] == 'Soma'
+    assert 'titles' not in meta
+    out = _out(capsys)
+    assert 'Not shipping the en statement' in out
+    assert 'converted from rbxTeX' in out

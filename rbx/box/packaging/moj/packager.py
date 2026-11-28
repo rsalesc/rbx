@@ -696,6 +696,15 @@ class MojPackager(BasePackager):
 
     # -- metadata -------------------------------------------------------------
 
+    def languages(self) -> List[str]:
+        """The languages of the statements this package ships, which are the only
+        ones `run_packager` builds. A statement MOJ has no slot for (`ru`, a
+        second `pt`) would only cost a pdflatex run -- or fail the whole build,
+        when rbx's template cannot typeset it."""
+        selection = self._select_statements()
+        shipped = [selection.main, *selection.translations.values()]
+        return list(dict.fromkeys(st.language for st in shipped if st is not None))
+
     def _select_statements(self) -> moj_statement.StatementSelection:
         """The statements this package ships: the main one for the canonical
         slot (`--language` picks it) plus one translation per language MOJ
@@ -955,6 +964,8 @@ class MojPackager(BasePackager):
             else self._select_statements()
         )
         if selection.main is None:
+            # Says why when the package declared statements MOJ cannot use.
+            moj_statement.report_selection(selection)
             (into_path / moj_statement.enunciado_path()).write_text(DUMMY_STATEMENT)
             return
 

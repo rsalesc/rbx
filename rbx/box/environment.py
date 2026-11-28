@@ -557,7 +557,7 @@ def get_environment(env: Optional[str] = None) -> Environment:
         console.console.print(
             f'Environment file [item]{env_path}[/item] not found.', style='error'
         )
-        raise typer.Exit()
+        raise typer.Exit(1)
     return load_yaml_model(env_path, Environment)
 
 
@@ -612,7 +612,7 @@ def get_language(name: str) -> EnvironmentLanguage:
     if lang is not None:
         return lang
     console.console.print(f'[error]Language [item]{name}[/item] not found.[/error]')
-    raise typer.Exit()
+    raise typer.Exit(1)
 
 
 @functools.cache
@@ -633,7 +633,7 @@ def get_language_by_extension(extension: str) -> EnvironmentLanguage:
     console.console.print(
         f'[error]Language with extension [item]{extension}[/item] not found.[/error]'
     )
-    raise typer.Exit()
+    raise typer.Exit(1)
 
 
 def get_build_dir() -> pathlib.Path:

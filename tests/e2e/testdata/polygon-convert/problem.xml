@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<problem revision="3" short-name="a-very-long-polygon-problem-short-name">
+    <names>
+        <name language="english" value="Sum"/>
+        <name language="portuguese" value="Soma"/>
+    </names>
+    <statements>
+        <statement charset="UTF-8" language="english" mathjax="true" path="statements/english/problem.tex" type="application/x-tex"/>
+        <statement language="portuguese" path="statements/.pdf/portuguese/problem.pdf" type="application/pdf"/>
+    </statements>
+    <judging input-file="" output-file="">
+        <testset name="tests">
+            <time-limit>2500</time-limit>
+            <memory-limit>268435456</memory-limit>
+            <test-count>4</test-count>
+            <input-path-pattern>tests/%02d</input-path-pattern>
+            <answer-path-pattern>tests/%02d.a</answer-path-pattern>
+            <tests>
+                <test method="manual" sample="true"/>
+                <test method="manual"/>
+                <test cmd="gen 4" method="generated"/>
+                <test cmd="gen 20" method="generated"/>
+            </tests>
+        </testset>
+    </judging>
+    <files>
+        <resources/>
+        <executables>
+            <executable>
+                <source path="files/gen.cpp" type="cpp.g++17"/>
+            </executable>
+        </executables>
+    </files>
+    <assets>
+        <checker type="testlib">
+            <source path="files/check.cpp" type="cpp.g++17"/>
+        </checker>
+        <solutions>
+            <solution tag="rejected">
+                <source path="solutions/wa.py" type="python.3"/>
+            </solution>
+            <solution tag="main">
+                <source path="solutions/main.cpp" type="cpp.g++17"/>
+            </solution>
+            <solution tag="accepted">
+                <source path="solutions/slow.cs" type="csharp.mono"/>
+            </solution>
+        </solutions>
+    </assets>
+</problem>

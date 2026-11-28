@@ -58,6 +58,10 @@ class Test(BaseXmlModel, search_mode='unordered'):
 
     verdict: Optional[str] = attr(default=None)
 
+    # The generator command line of a `generated` test (`gen 10 20`), whose first
+    # token names one of the problem's executables.
+    cmd: Optional[str] = attr(default=None)
+
 
 class Dependency(BaseXmlModel, search_mode='unordered'):
     group: str = attr()
@@ -118,6 +122,13 @@ class Checker(BaseXmlModel, search_mode='unordered'):
     testset: Optional[Testset] = element(default=None)
 
 
+class Executable(BaseXmlModel, search_mode='unordered'):
+    """A program declared under `<files><executables>`: generators, plus the
+    checker and validators again."""
+
+    source: File = element()
+
+
 class Interactor(BaseXmlModel, search_mode='unordered'):
     source: File = element()
 
@@ -154,6 +165,12 @@ class Problem(BaseXmlModel, tag='problem', search_mode='unordered'):
     files: List[File] = wrapped(
         'files/resources',
         element(tag='file', default=[]),
+        default=[],
+    )
+
+    executables: List[Executable] = wrapped(
+        'files/executables',
+        element(tag='executable', default=[]),
         default=[],
     )
 

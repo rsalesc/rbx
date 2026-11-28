@@ -1,0 +1,55 @@
+scenarios:
+  - name: polygon-to-moj
+    description: >
+      An unpacked *standard* Polygon package -- what Polygon builds by default --
+      converted to MOJ. Test 3 ships with the package and test 4 does not, so it
+      is rebuilt from its `gen 20` command; the statement comes from the TeX
+      sections; the C# solution, which no language in the environment handles,
+      is dropped; MOJ calibrates the limits on the judge (Kattis method), since a
+      converted package has no `moj` limits profile to pin.
+    steps:
+      - cmd: tooling convert . -s polygon -d moj -o out/moj.zip
+        expect:
+          stdout_contains:
+            - "importing it as a-very-long-polygon-problem-shor"
+            - "Skipping solution slow.cs"
+            - "Converted package to out/moj.zip"
+          zip_contains:
+            path: out/moj.zip
+            entries:
+              - sols/good/main.cpp
+              - sols/wrong/wa.py
+              - tests/input/sample001
+              - tests/input/t01_tests_003
+              - docs/enunciado.md
+          zip_not_contains:
+            path: out/moj.zip
+            entries:
+              - "sols/*/slow.cs"
+              - tests/input/t01_tests_004
+          zip_file_contains:
+            path: out/moj.zip
+            entries:
+              conf: "TLMETHOD=kattis"
+              tests/input/t01_tests_003: "20 20"
+              tests/output/t01_tests_003: "40"
+              docs/enunciado.md: "/(?s)print \\$A \\+ B\\$.*## Input.*## Output/"
+
+  - name: polygon-to-boca
+    description: >
+      BOCA packages only from a `boca` limits profile; the converter pins the
+      limits the Polygon package declares (2.5 s, 256 MB).
+    steps:
+      - cmd: tooling convert . -s polygon -d boca -o out/boca.zip
+        expect:
+          zip_file_contains:
+            path: out/boca.zip
+            entries:
+              limits/cpp: "/(?ms)^echo 2.500$.*^echo 1$.*^echo 256$/"
+
+  - name: unknown-destination
+    steps:
+      - cmd: tooling convert . -s polygon -d codeforces -o out/x.zip
+        expect_exit: 1
+        expect:
+          stdout_contains: "Unknown packager: codeforces"
