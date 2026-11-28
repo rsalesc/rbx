@@ -111,6 +111,9 @@ async def polygon(
         skip_packaging=not should_build,
         main_language=language,
         cms=cms,
+        # A `--cms` zip ships the PDF, so it needs no statement blocks unless
+        # this same run uploads or validates them.
+        export_blocks=not cms or upload or validate_statement,
     )
 
     if validate_statement:
