@@ -1,3 +1,9 @@
+## 2.8.3 (2026-11-28)
+
+### Fix
+
+- **cms**: skip the Polygon statement block export under --cms (#1049)
+
 ## 2.8.2 (2026-11-21)
 
 ### Feat
