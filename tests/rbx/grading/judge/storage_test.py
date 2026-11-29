@@ -1042,3 +1042,29 @@ class TestFilesystemStorage:
         # The function should return None due to depth limit
         result = await storage.filename_from_symlink(current_path)
         assert result is None
+
+    async def test_overwrite_replaces_a_stored_file_and_its_compression(
+        self, storage, compressed_storage
+    ):
+        """A corrupt stored file is repaired by overwriting it: the bytes and
+        their compression metadata are replaced together."""
+        filename = 'blob'
+        good = b'good bytes ' * 64
+
+        # Stored compressed (as if by a compressing writer)...
+        pending = await compressed_storage.create_file(filename)
+        pending.fd.write(good)
+        await compressed_storage.commit_file(pending)
+        assert await storage.path_for_symlink(filename) is None
+
+        # ...then replaced, uncompressed, through the same directory.
+        assert await storage.create_file(filename) is None
+        pending = await storage.create_file(filename, overwrite=True)
+        assert pending is not None
+        pending.fd.write(good)
+        assert await storage.commit_file(pending, overwrite=True) is True
+
+        path = await storage.path_for_symlink(filename)
+        assert path is not None and path.read_bytes() == good
+        with await storage.get_file(filename) as f:
+            assert f.read() == good

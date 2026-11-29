@@ -167,7 +167,9 @@ class FileCacher:
                 # Stage the link under a private name and move it in atomically
                 # so the entry is never observably missing.
                 temp_link_path = self.temp_dir / f'_link{os.urandom(8).hex()}'
-                temp_link_path.symlink_to(symlink)
+                # Absolute, like the link `put_file_from_fobj` makes: a
+                # relative target would resolve against `temp_dir`.
+                temp_link_path.symlink_to(symlink.absolute())
                 fd = temp_link_path.open('rb') if not cache_only else None
                 # temp_dir lives inside file_dir, so this rename stays on one
                 # filesystem and is atomic by POSIX requirement.
@@ -442,16 +444,79 @@ class FileCacher:
                 # we get a chance to open it.
                 #
                 # Only store file when not in transient mode.
+                symlink_target: Optional[pathlib.Path] = None
                 if not grading_context.is_transient():
+                    wrote_it = False
                     with open(dst.name, 'rb') as src:
                         pending_file = await self.backend.create_file(digest)
                         if pending_file is not None:
                             storage.copyfileobj(src, pending_file.fd, self.CHUNK_SIZE)
-                            await self.backend.commit_file(pending_file, metadata)
+                            wrote_it = await self.backend.commit_file(
+                                pending_file, metadata
+                            )
+                    try:
+                        symlink_target = await self.backend.path_for_symlink(digest)
+                    except KeyError:
+                        symlink_target = None
+                    if (
+                        symlink_target is not None
+                        and not wrote_it
+                        and digester.digest_file(symlink_target) != digest
+                    ):
+                        # The stored file predates this put (or another writer
+                        # won the race to store it) and does not hold these
+                        # bytes: edited in place through a symlink in `build/`,
+                        # say, or compressed while its metadata says otherwise.
+                        # Repair it -- atomically, so no reader finds it
+                        # missing -- since `build/` and every later run link to
+                        # it too. If that fails, the copy just written is still
+                        # the only correct one.
+                        symlink_target = await self._repair_stored_file(
+                            dst.name, digest, metadata
+                        )
 
-                os.rename(dst.name, cache_file_path)
+                if symlink_target is not None:
+                    # The backend now holds an uncompressed copy, so keep a
+                    # symlink to it -- what `_load` would create for this digest
+                    # anyway -- rather than a second full copy of every stored
+                    # file (binaries, precompiled headers, every test) for the
+                    # rest of the run. Staged and renamed in, like `_load` does,
+                    # so the entry is never observably missing.
+                    temp_link_path = self.temp_dir / f'_link{os.urandom(8).hex()}'
+                    temp_link_path.symlink_to(symlink_target.absolute())
+                    temp_link_path.replace(cache_file_path)
+                    os.unlink(dst.name)
+                else:
+                    # Transient, compressed, or a backend that stores nothing:
+                    # this copy is the only readable one.
+                    os.rename(dst.name, cache_file_path)
 
             return digest
+
+    async def _repair_stored_file(
+        self,
+        source: str,
+        digest: str,
+        metadata: Optional[Dict[str, BaseModel]],
+    ) -> Optional[pathlib.Path]:
+        """Replace the stored file for `digest` with the bytes at `source`.
+
+        Returns what to link to afterwards, or None to keep a private copy.
+        """
+        with open(source, 'rb') as src:
+            pending_file = await self.backend.create_file(digest, overwrite=True)
+            if pending_file is None:
+                return None
+            storage.copyfileobj(src, pending_file.fd, self.CHUNK_SIZE)
+            await self.backend.commit_file(pending_file, metadata, overwrite=True)
+        logger.warning('Repaired stored file %s, whose bytes did not match.', digest)
+        try:
+            target = await self.backend.path_for_symlink(digest)
+        except KeyError:
+            return None
+        if target is None or digester.digest_file(target) != digest:
+            return None
+        return target
 
     async def put_file_content(
         self, content: bytes, metadata: Optional[Dict[str, BaseModel]] = None

@@ -96,20 +96,27 @@ class Storage(ABC):
         pass
 
     @abstractmethod
-    async def create_file(self, filename: str) -> Optional[PendingFile]:
+    async def create_file(
+        self, filename: str, overwrite: bool = False
+    ) -> Optional[PendingFile]:
         """Create an empty file that will live in the storage.
         Once the caller has written the contents to the file, the commit_file()
         method must be called to commit it into the store.
         filename (unicode): the filename of the file to store.
+        overwrite (bool): hand out a pending file even if one is already
+            stored under this name, to replace it (commit with overwrite too).
         return (fileobj): a writable binary file-like object on which
             to write the contents of the file, or None if the file is
-            already stored.
+            already stored (and overwrite is False).
         """
         pass
 
     @abstractmethod
     async def commit_file(
-        self, file: PendingFile, metadata: Optional[Dict[str, BaseModel]] = None
+        self,
+        file: PendingFile,
+        metadata: Optional[Dict[str, BaseModel]] = None,
+        overwrite: bool = False,
     ) -> bool:
         """Commit a file created by create_file() to be stored.
         Given a file object returned by create_file(), this function populates
@@ -117,6 +124,8 @@ class Storage(ABC):
         be used.
         file (PendingFile): the file to commit.
         metadata (Dict[str, BaseModel]): the metadata of the file.
+        overwrite (bool): atomically replace a file already stored under this
+            name, rather than keeping it.
         return (bool): True if the file was committed successfully, False if
             there was already a file with the same filename in the database. This
             shouldn't make any difference to the caller, except for testing
@@ -204,11 +213,16 @@ class NullStorage(Storage):
     async def get_file(self, digest: str) -> IO[bytes]:
         raise KeyError('File not found.')
 
-    async def create_file(self, digest: str) -> Optional[PendingFile]:
+    async def create_file(
+        self, digest: str, overwrite: bool = False
+    ) -> Optional[PendingFile]:
         return None
 
     async def commit_file(
-        self, file: PendingFile, metadata: Optional[Dict[str, BaseModel]] = None
+        self,
+        file: PendingFile,
+        metadata: Optional[Dict[str, BaseModel]] = None,
+        overwrite: bool = False,
     ) -> bool:
         return False
 
@@ -284,14 +298,16 @@ class FilesystemStorage(Storage):
             )
         return file_path.open('rb')
 
-    async def create_file(self, filename: str) -> Optional[PendingFile]:
+    async def create_file(
+        self, filename: str, overwrite: bool = False
+    ) -> Optional[PendingFile]:
         """See FileCacherBackend.create_file()."""
         # Check if the file already exists. Return None if so, to inform the
         # caller they don't need to store the file.
         async with self.lock:
             file_path = self.path / filename
 
-            if file_path.is_file():
+            if file_path.is_file() and not overwrite:
                 return None
 
             # Create a temporary file in the same directory
@@ -323,7 +339,10 @@ class FilesystemStorage(Storage):
             return PendingFile(fd=temp_file, filename=filename, metadata=metadata)
 
     async def commit_file(
-        self, file: PendingFile, metadata: Optional[Dict[str, BaseModel]] = None
+        self,
+        file: PendingFile,
+        metadata: Optional[Dict[str, BaseModel]] = None,
+        overwrite: bool = False,
     ) -> bool:
         """See FileCacherBackend.commit_file()."""
         async with self.lock:
@@ -332,16 +351,21 @@ class FilesystemStorage(Storage):
             file_path: pathlib.Path = self.path / file.filename
             file_path.parent.mkdir(parents=True, exist_ok=True)
 
-            for key, value in file.metadata.items():
-                self._set_metadata(file.filename, key, value)
-
             if metadata is not None:
                 for key, value in metadata.items():
                     self._set_metadata(file.filename, key, value)
 
             # Move it into place in the cache. Skip if it already exists, and
-            # delete the temporary file instead.
-            if not file_path.is_file():
+            # delete the temporary file instead -- unless asked to replace it,
+            # which the rename does atomically: a reader never finds it missing.
+            if overwrite or not file_path.is_file():
+                # The pending file's own metadata (its compression) describes
+                # *these* bytes, so it is written only when they are the ones
+                # moved in. Written unconditionally, a writer that lost the race
+                # to one that compressed would mark a compressed file as plain,
+                # and every reader would get LZ4 bytes back.
+                for key, value in file.metadata.items():
+                    self._set_metadata(file.filename, key, value)
                 # There is a race condition here if someone else puts the file here
                 # between checking and renaming. Put it doesn't matter in practice,
                 # because rename will replace the file anyway (which should be

@@ -30,7 +30,11 @@ class TestFileCacher:
     @pytest.fixture
     def mock_storage(self):
         """Create a mock storage backend."""
-        return Mock(spec=storage.Storage)
+        backend = Mock(spec=storage.Storage)
+        # A backend that cannot hand out a symlink, so the cacher keeps its own
+        # copy -- the default a test overrides when it is about symlinks.
+        backend.path_for_symlink.return_value = None
+        return backend
 
     @pytest.fixture
     def null_storage(self):
@@ -657,19 +661,119 @@ class TestFileCacher:
 
         assert retrieved_content == test_content
 
-    async def test_integration_cache_persistence(self, cacher_with_filesystem):
-        """Integration test: verify cache persists across operations."""
+    async def test_put_keeps_a_symlink_not_a_second_copy(self, cacher_with_filesystem):
+        """A stored file is not duplicated in the cacher's private directory.
+
+        It used to keep a full copy of every file it stored -- binaries,
+        precompiled headers, every test -- in the system temp dir for the rest of
+        the run, doubling what a build needed there.
+        """
         test_content = b'persistent content'
 
-        # Store and cache file
         digest = await cacher_with_filesystem.put_file_content(test_content)
 
-        # Remove from backend to test cache
-        await cacher_with_filesystem.backend.delete(digest)
-
-        # Should still be accessible from cache
         cache_file = cacher_with_filesystem.file_dir / digest
-        assert cache_file.exists()
+        stored = await cacher_with_filesystem.backend.path_for_symlink(digest)
+        assert cache_file.is_symlink()
+        assert cache_file.resolve() == stored.resolve()
+        assert cache_file.read_bytes() == test_content
+        assert await cacher_with_filesystem.get_file_content(digest) == test_content
+        # Only the symlink is left behind: the staging copy is gone.
+        assert list(cacher_with_filesystem.temp_dir.iterdir()) == []
+
+    async def test_put_keeps_a_copy_when_transient(self, cacher_with_filesystem):
+        """In transient mode nothing reaches the backend, so the copy is all there is."""
+        test_content = b'transient content'
+
+        with patch('rbx.grading.grading_context.is_transient', return_value=True):
+            digest = await cacher_with_filesystem.put_file_content(test_content)
+
+        cache_file = cacher_with_filesystem.file_dir / digest
+        assert not await cacher_with_filesystem.backend.exists(digest)
+        assert cache_file.is_file() and not cache_file.is_symlink()
+        assert cache_file.read_bytes() == test_content
+
+    async def test_put_keeps_a_copy_when_the_backend_compresses(self, temp_dir):
+        """A compressed stored file cannot be linked to, so the copy stays."""
+        cacher = FileCacher(FilesystemStorage(temp_dir / 'storage', compress=True))
+        test_content = b'compressible content ' * 64
+
+        digest = await cacher.put_file_content(test_content)
+
+        cache_file = cacher.file_dir / digest
+        assert cache_file.is_file() and not cache_file.is_symlink()
+        assert cache_file.read_bytes() == test_content
+        assert await cacher.get_file_content(digest) == test_content
+
+    async def test_put_does_not_link_to_a_stored_file_edited_in_place(
+        self, cacher_with_filesystem
+    ):
+        """Package outputs in `build/` are symlinks into storage, so a setter
+        editing one in place edits the stored file. Putting the right bytes
+        again must not hand back the edited ones."""
+        content = b'correct\n'
+        digest = await cacher_with_filesystem.put_file_content(content)
+        stored = cacher_with_filesystem.backend.path / digest
+        with open(stored, 'r+b') as f:
+            f.write(b'TAMPER!\n')
+
+        again = await cacher_with_filesystem.put_file_content(content)
+
+        assert again == digest
+        # The stored file itself is repaired -- `build/` and later runs link to
+        # it too -- and this cacher links to the repaired file.
+        assert stored.read_bytes() == content
+        assert await cacher_with_filesystem.get_file_content(digest) == content
+        assert (
+            await FileCacher(cacher_with_filesystem.backend).get_file_content(digest)
+            == content
+        )
+        assert await cacher_with_filesystem.check_backend_integrity() is True
+
+    async def test_losing_the_store_race_to_a_compressing_writer_reads_plain_bytes(
+        self, temp_dir
+    ):
+        """Two writers of one digest pass `create_file` before either commits;
+        the one that compresses wins. The loser must neither mark the stored
+        file uncompressed nor link to its LZ4 bytes."""
+        from rbx.grading import grading_context
+        from rbx.grading.judge import digester
+
+        backend = FilesystemStorage(temp_dir / 'storage')
+        cacher = FileCacher(backend)
+        content = b'x' * 4096
+        d = digester.Digester()
+        d.update(content)
+        digest = d.digest()
+
+        with grading_context.compression(use_compression=True):
+            winner = await backend.create_file(digest)
+        loser = await backend.create_file(digest)
+        winner.fd.write(content)
+        await backend.commit_file(winner)
+
+        with patch.object(backend, 'create_file', return_value=loser):
+            await cacher.put_file_content(content)
+
+        # The stored file is still known to be compressed...
+        assert await backend.path_for_symlink(digest) is None
+        # ...so the loser kept its own plain copy, and every reader agrees.
+        assert not (cacher.file_dir / digest).is_symlink()
+        assert await cacher.get_file_content(digest) == content
+        assert await FileCacher(backend).get_file_content(digest) == content
+
+    async def test_putting_the_same_content_twice_keeps_a_valid_entry(
+        self, cacher_with_filesystem
+    ):
+        """The second put finds the file already stored (`create_file` returns
+        None) and must still leave a readable entry, not a dangling one."""
+        test_content = b'same bytes'
+
+        first = await cacher_with_filesystem.put_file_content(test_content)
+        second = await cacher_with_filesystem.put_file_content(test_content)
+
+        assert first == second
+        cache_file = cacher_with_filesystem.file_dir / first
         assert cache_file.read_bytes() == test_content
 
     async def test_integration_with_metadata(self, cacher_with_filesystem):
