@@ -39,17 +39,21 @@ import os
 import pathlib
 import shutil
 import tempfile
+import threading
 import time
-from typing import Dict, Iterator, Optional
+from typing import Dict, Iterator, Optional, Set
 
 # The folder sessions live in, under a cache dir or the app dir.
 TMP_DIR_NAME = 'tmp'
 SESSION_LOCK = '.session.lock'
 SESSION_PREFIX = 's-'
 STAGING_PREFIX = '.new-'
-# A staging folder whose lock file does not exist yet is being created right now;
-# one that old is an owner that died mid-creation.
+# A staging folder is never reaped younger than this, whatever its lock state:
+# between creating its lock file and locking it, the creator does not hold the
+# lock yet. One that old belongs to an owner that died mid-creation.
 STAGING_GRACE_SECONDS = 60
+# Attempts at creating a session before giving up on it.
+CREATE_ATTEMPTS = 5
 VIEWER_DIR_NAME = 'viewer'
 VIEWER_MAX_AGE_SECONDS = 24 * 3600
 
@@ -65,11 +69,17 @@ ORIGINAL_TMPDIR_ENV = 'RBX_ORIGINAL_TMPDIR'
 class _Session:
     path: pathlib.Path
     lock_fd: int
+    # A forked child inherits `_sessions` and the atexit hook; it must never
+    # remove the sessions its parent is still using (`rbx ui` forks a pty child
+    # whose `execvp` can fail and unwind through the interpreter).
+    owner_pid: int
 
 
 _sessions: Dict[pathlib.Path, _Session] = {}
+_sessions_lock = threading.Lock()
 _atexit_registered = False
 _viewer_pruned = False
+_warned_fallback: Set[pathlib.Path] = set()
 
 
 # -- the system temp dir -------------------------------------------------------
@@ -127,7 +137,7 @@ def _create_session(root: pathlib.Path) -> _Session:
         os.close(fd)
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    return _Session(path=final, lock_fd=fd)
+    return _Session(path=final, lock_fd=fd, owner_pid=os.getpid())
 
 
 def _register_atexit() -> None:
@@ -142,29 +152,48 @@ def session_dir(root: pathlib.Path) -> pathlib.Path:
 
     Recreated if something removed it since -- a wipe of the cache it lives in,
     say -- so a caller can always write to what this returns.
+
+    If no session can be created (an unwritable or full disk), this warns once
+    and returns the system temp dir: rbx then behaves as it did before temp
+    sessions existed, rather than refusing to run.
     """
     key = root.resolve()
-    session = _sessions.get(key)
-    if session is not None:
-        if (session.path / SESSION_LOCK).is_file():
-            return session.path
-        _release(session)
-        del _sessions[key]
+    with _sessions_lock:
+        session = _sessions.get(key)
+        if session is not None:
+            if (session.path / SESSION_LOCK).is_file():
+                return session.path
+            _release(session)
+            del _sessions[key]
 
-    _register_atexit()
-    for _ in range(3):
-        try:
-            session = _create_session(key)
-            break
-        except FileNotFoundError:
-            # A pruner that grabbed the staging folder in the instant between
-            # creating its lock file and locking it. Rare; just try again.
-            continue
-    else:
-        session = _create_session(key)
-    _sessions[key] = session
+        _register_atexit()
+        error: Optional[OSError] = None
+        for _ in range(CREATE_ATTEMPTS):
+            try:
+                session = _create_session(key)
+                break
+            except OSError as e:
+                # Usually a lost race with a concurrent creator or pruner over
+                # the same root; just try again with a fresh name.
+                error = e
+        else:
+            return _fall_back(key, error)
+        _sessions[key] = session
     prune_dead_sessions(key)
     return session.path
+
+
+def _fall_back(root: pathlib.Path, error: Optional[OSError]) -> pathlib.Path:
+    if root not in _warned_fallback:
+        _warned_fallback.add(root)
+        from rbx import console
+
+        console.console.print(
+            f'[warning]Could not create a temp folder under '
+            f'[item]{root}[/item] ({error}); using the system temp dir '
+            f'instead.[/warning]'
+        )
+    return system_tmp()
 
 
 def _release(session: _Session, remove: bool = True) -> None:
@@ -182,10 +211,14 @@ def release_sessions(keep: Optional[pathlib.Path] = None) -> None:
     problem it ever touched.
     """
     keep_key = keep.resolve() if keep is not None else None
-    for key in list(_sessions):
-        if key == keep_key:
-            continue
-        _release(_sessions.pop(key))
+    with _sessions_lock:
+        for key in list(_sessions):
+            if key == keep_key:
+                continue
+            session = _sessions.pop(key)
+            if session.owner_pid != os.getpid():
+                continue  # the parent's, inherited through fork(): not ours
+            _release(session)
 
 
 def prune_dead_sessions(root: pathlib.Path) -> int:
@@ -195,28 +228,33 @@ def prune_dead_sessions(root: pathlib.Path) -> int:
     the owner is dead -- killed, typically, since a clean exit removes its own.
     A live session is never touched, however old.
     """
+    root = root.resolve()
     if not root.is_dir():
         return 0
-    ours = {session.path for session in _sessions.values()}
+    with _sessions_lock:
+        ours = {session.path for session in _sessions.values()}
     removed = 0
     for entry in root.iterdir():
         name = entry.name
-        if not (name.startswith(SESSION_PREFIX) or name.startswith(STAGING_PREFIX)):
+        staging = name.startswith(STAGING_PREFIX)
+        if not (staging or name.startswith(SESSION_PREFIX)):
             continue
         if entry in ours or not entry.is_dir():
             continue
-        try:
-            fd = _try_lock(entry / SESSION_LOCK)
-        except FileNotFoundError:
-            # No lock file: a staging folder caught mid-creation, or a session
-            # half-removed. Only reap it once it is clearly abandoned.
+        if staging or not (entry / SESSION_LOCK).exists():
+            # A staging folder may be mid-creation, its lock file made but not
+            # locked yet; a session without a lock file is half-removed. Only
+            # reap either once it is clearly abandoned.
             try:
                 age = time.time() - entry.stat().st_mtime
             except FileNotFoundError:
                 continue
             if age < STAGING_GRACE_SECONDS:
                 continue
-            fd = None
+        try:
+            fd = _try_lock(entry / SESSION_LOCK)
+        except FileNotFoundError:
+            fd = None  # no lock to take, and old enough (checked above)
         except OSError:
             continue
         else:

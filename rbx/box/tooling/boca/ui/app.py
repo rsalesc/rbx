@@ -1,6 +1,7 @@
 import asyncio
 import difflib
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable, List, Optional
 
@@ -801,6 +802,11 @@ class BocaRunsApp(CrashReportingMixin, App):
         # Ensure unique file per run
         safe_name = f'{detailed.run_number}-{detailed.site_number}-{filename}'
         path = self._tmp_dir / safe_name
+        # Another rbx process may have pruned the viewer folder (entries older
+        # than a day) while this UI stayed open; recreate it, and touch it so
+        # it counts as fresh again.
+        self._tmp_dir.mkdir(parents=True, exist_ok=True)
+        os.utime(self._tmp_dir)
         path.write_text(detailed.code)
         self.log(f'_write_temp_code: wrote code to {path} (len={len(detailed.code)})')
         return path

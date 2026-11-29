@@ -191,3 +191,63 @@ def test_a_wipe_keeps_this_process_session_and_reaps_dead_ones(tmp_path):
     assert not dead.exists()
     assert not (cache_dir / 'other').exists()
     tempdirs.release_sessions(keep=tempdirs.global_root())
+
+
+def test_a_young_staging_folder_is_safe_even_with_a_free_lock(root: pathlib.Path):
+    """Between creating a staging folder's lock file and locking it, the creator
+    does not hold the lock; a pruner must not take that for a dead owner."""
+    staging = root / f'{tempdirs.STAGING_PREFIX}s-1-abcd'
+    staging.mkdir(parents=True)
+    (staging / tempdirs.SESSION_LOCK).touch()
+    assert tempdirs.prune_dead_sessions(root) == 0
+    assert staging.is_dir()
+
+
+def test_a_forked_child_never_removes_its_parent_sessions(root: pathlib.Path):
+    """`rbx ui` forks a pty child; if its exec fails, the child unwinds through
+    the interpreter and runs the inherited atexit hook."""
+    ours = tempdirs.session_dir(root)
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - runs in the child
+        try:
+            tempdirs.release_sessions()
+        finally:
+            os._exit(0)
+    os.waitpid(pid, 0)
+    assert ours.is_dir()
+    assert (ours / tempdirs.SESSION_LOCK).is_file()
+
+
+def test_an_unwritable_root_falls_back_to_the_system_tmp(
+    tmp_path: pathlib.Path, capsys
+):
+    if os.geteuid() == 0:
+        pytest.skip('root ignores directory permissions')
+    parent = tmp_path / 'readonly'
+    parent.mkdir()
+    parent.chmod(0o500)
+    try:
+        assert tempdirs.session_dir(parent / 'tmp') == tempdirs.system_tmp()
+        assert tempdirs.session_dir(parent / 'tmp') == tempdirs.system_tmp()
+    finally:
+        parent.chmod(0o700)
+    assert capsys.readouterr().out.count('Could not create a temp folder') == 1
+
+
+def test_concurrent_creators_and_pruners_never_fail(root: pathlib.Path):
+    """Several processes creating, releasing and pruning sessions in one root."""
+    code = textwrap.dedent(
+        f"""
+        import pathlib
+        from rbx.box import tempdirs
+        root = pathlib.Path({str(root)!r})
+        for _ in range(40):
+            path = tempdirs.session_dir(root)
+            assert path.parent == root.resolve(), path
+            assert (path / tempdirs.SESSION_LOCK).is_file()
+            tempdirs.release_sessions()
+        """
+    )
+    workers = [subprocess.Popen([sys.executable, '-c', code]) for _ in range(6)]
+    assert [worker.wait(timeout=120) for worker in workers] == [0] * 6
+    assert [p for p in root.iterdir() if p.name.startswith('s-')] == []

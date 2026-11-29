@@ -48,3 +48,19 @@ def test_problem_sandbox_is_removed_on_success(
         root = pathlib.Path(sandbox.get_root_path())
         assert root.is_dir()
     assert not root.exists()
+
+
+def test_problem_boxes_live_outside_the_problem_tree(
+    testing_pkg: testing_package.TestingPackage, monkeypatch: pytest.MonkeyPatch
+):
+    """A box is the cwd of every program rbx runs; inside the problem tree,
+    version-manager shims would resolve the setter's repo config."""
+    from rbx.box import tempdirs
+
+    # The testing package pins boxes somewhere of its own; this is about the
+    # default.
+    monkeypatch.setattr(package, 'TEMP_DIR', None)
+    with package.get_new_sandbox() as sandbox:
+        root = pathlib.Path(sandbox.get_root_path()).resolve()
+    assert root.parent == tempdirs.global_tmp().resolve()
+    assert not root.is_relative_to(testing_pkg.root.resolve())

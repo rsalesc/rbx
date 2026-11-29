@@ -276,9 +276,16 @@ async def get_digest_as_string(
 
 @contextlib.contextmanager
 def get_new_sandbox(root: pathlib.Path = pathlib.Path()) -> Iterator[SandboxBase]:
+    # Boxes go to the *global* temp session, not the problem's, although they
+    # belong to it: a box is the cwd of every program rbx runs, and version
+    # managers (mise, asdf, pyenv) resolve their shims by walking up from the
+    # cwd. Inside the problem tree they would find the setter's repo config --
+    # and could, say, install an interpreter in the middle of a timed run. The
+    # problem tree may also sit on a slow or synced filesystem (WSL's /mnt/c,
+    # NFS, Dropbox) that every run's I/O would then go through.
     sandbox = get_sandbox_type()(
         file_cacher=get_file_cacher(root),
-        temp_dir=TEMP_DIR if TEMP_DIR is not None else tempdirs.problem_tmp(root),
+        temp_dir=TEMP_DIR if TEMP_DIR is not None else tempdirs.global_tmp(),
     )
     # In a `finally`: a run that fails inside the block -- a full disk during a
     # compile, say -- would otherwise strand its box, and the next retry would
