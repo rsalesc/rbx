@@ -126,18 +126,40 @@ def _create_session(root: pathlib.Path) -> _Session:
     staging = root / f'{STAGING_PREFIX}{name}'
     staging.mkdir()
     lock_path = staging / SESSION_LOCK
-    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+    fd: Optional[int] = None
     try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         final = root / name
         # The lock follows the inode, so the folder is locked the moment it
         # becomes visible under its final name.
         staging.rename(final)
     except BaseException:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return _Session(path=final, lock_fd=fd, owner_pid=os.getpid())
+
+
+def _forget_sessions_in_child() -> None:
+    """After fork(): the parent's sessions are not this process's.
+
+    The child would otherwise write into them (and lose them when the parent
+    exits) and could deadlock on a lock another thread held at fork time.
+    Closing the inherited descriptors is safe: the parent's flock lives on in
+    its own.
+    """
+    global _sessions_lock
+    _sessions_lock = threading.Lock()
+    for session in _sessions.values():
+        with contextlib.suppress(OSError):
+            os.close(session.lock_fd)
+    _sessions.clear()
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_forget_sessions_in_child)
 
 
 def _register_atexit() -> None:
@@ -233,6 +255,8 @@ def prune_dead_sessions(root: pathlib.Path) -> int:
         return 0
     with _sessions_lock:
         ours = {session.path for session in _sessions.values()}
+    own = f'{SESSION_PREFIX}{os.getpid()}-'
+    own_prefixes = (own, f'{STAGING_PREFIX}{own}')
     removed = 0
     for entry in root.iterdir():
         name = entry.name
@@ -240,6 +264,10 @@ def prune_dead_sessions(root: pathlib.Path) -> int:
         if not (staging or name.startswith(SESSION_PREFIX)):
             continue
         if entry in ours or not entry.is_dir():
+            continue
+        if name.startswith(own_prefixes):
+            # This process's own, made by another thread after `ours` was taken.
+            # On NFS, where flock is per process, it would look unlocked to us.
             continue
         if staging or not (entry / SESSION_LOCK).exists():
             # A staging folder may be mid-creation, its lock file made but not

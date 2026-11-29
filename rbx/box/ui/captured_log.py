@@ -310,7 +310,13 @@ class LogDisplay(ScrollView, can_focus=True):
 
         pid, fd = pty.fork()
         if pid == 0:  # Child
-            os.execvp(argv[0], argv)
+            # Never unwind out of here: a failed exec would otherwise run the
+            # parent's code and its atexit hooks, which remove the temp
+            # folders and file caches the parent is still using.
+            try:
+                os.execvp(argv[0], argv)
+            finally:
+                os._exit(127)
 
         pout = os.fdopen(fd, 'w+b', 0)
         data: Optional[str] = None

@@ -251,3 +251,34 @@ def test_concurrent_creators_and_pruners_never_fail(root: pathlib.Path):
     workers = [subprocess.Popen([sys.executable, '-c', code]) for _ in range(6)]
     assert [worker.wait(timeout=120) for worker in workers] == [0] * 6
     assert [p for p in root.iterdir() if p.name.startswith('s-')] == []
+
+
+def test_a_forked_child_gets_its_own_session(root: pathlib.Path):
+    parent = tempdirs.session_dir(root)
+    read, write = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - runs in the child
+        try:
+            os.close(read)
+            os.write(write, str(tempdirs.session_dir(root)).encode())
+        finally:
+            os._exit(0)
+    os.close(write)
+    child = pathlib.Path(os.read(read, 4096).decode())
+    os.close(read)
+    os.waitpid(pid, 0)
+    assert child != parent
+    assert child.name.startswith(f'{tempdirs.SESSION_PREFIX}{pid}-')
+    assert parent.is_dir()
+
+
+def test_prune_never_touches_a_folder_named_after_this_process(root: pathlib.Path):
+    """On NFS flock is per process, so a session another thread just created
+    would look unlocked to this one."""
+    mine = root / f'{tempdirs.SESSION_PREFIX}{os.getpid()}-feedbeef'
+    mine.mkdir(parents=True)
+    (mine / tempdirs.SESSION_LOCK).touch()
+    old = time.time() - tempdirs.STAGING_GRACE_SECONDS - 5
+    os.utime(mine, (old, old))
+    assert tempdirs.prune_dead_sessions(root) == 0
+    assert mine.is_dir()
