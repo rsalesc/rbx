@@ -1,3 +1,9 @@
+## 2.8.4 (2026-11-29)
+
+### Fix
+
+- **tooling**: make polygon package conversion work end to end (#1053)
+
 ## 2.8.3 (2026-11-28)
 
 ### Fix
