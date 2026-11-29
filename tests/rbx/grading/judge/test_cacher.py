@@ -720,9 +720,15 @@ class TestFileCacher:
         again = await cacher_with_filesystem.put_file_content(content)
 
         assert again == digest
-        cache_file = cacher_with_filesystem.file_dir / digest
-        assert not cache_file.is_symlink()
+        # The stored file itself is repaired -- `build/` and later runs link to
+        # it too -- and this cacher links to the repaired file.
+        assert stored.read_bytes() == content
         assert await cacher_with_filesystem.get_file_content(digest) == content
+        assert (
+            await FileCacher(cacher_with_filesystem.backend).get_file_content(digest)
+            == content
+        )
+        assert await cacher_with_filesystem.check_backend_integrity() is True
 
     async def test_losing_the_store_race_to_a_compressing_writer_reads_plain_bytes(
         self, temp_dir

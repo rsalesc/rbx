@@ -467,8 +467,13 @@ class FileCacher:
                         # won the race to store it) and does not hold these
                         # bytes: edited in place through a symlink in `build/`,
                         # say, or compressed while its metadata says otherwise.
-                        # The copy just written is the only correct one.
-                        symlink_target = None
+                        # Repair it -- atomically, so no reader finds it
+                        # missing -- since `build/` and every later run link to
+                        # it too. If that fails, the copy just written is still
+                        # the only correct one.
+                        symlink_target = await self._repair_stored_file(
+                            dst.name, digest, metadata
+                        )
 
                 if symlink_target is not None:
                     # The backend now holds an uncompressed copy, so keep a
@@ -487,6 +492,31 @@ class FileCacher:
                     os.rename(dst.name, cache_file_path)
 
             return digest
+
+    async def _repair_stored_file(
+        self,
+        source: str,
+        digest: str,
+        metadata: Optional[Dict[str, BaseModel]],
+    ) -> Optional[pathlib.Path]:
+        """Replace the stored file for `digest` with the bytes at `source`.
+
+        Returns what to link to afterwards, or None to keep a private copy.
+        """
+        with open(source, 'rb') as src:
+            pending_file = await self.backend.create_file(digest, overwrite=True)
+            if pending_file is None:
+                return None
+            storage.copyfileobj(src, pending_file.fd, self.CHUNK_SIZE)
+            await self.backend.commit_file(pending_file, metadata, overwrite=True)
+        logger.warning('Repaired stored file %s, whose bytes did not match.', digest)
+        try:
+            target = await self.backend.path_for_symlink(digest)
+        except KeyError:
+            return None
+        if target is None or digester.digest_file(target) != digest:
+            return None
+        return target
 
     async def put_file_content(
         self, content: bytes, metadata: Optional[Dict[str, BaseModel]] = None
