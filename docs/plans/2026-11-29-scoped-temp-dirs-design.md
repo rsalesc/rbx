@@ -1,6 +1,7 @@
 # Scoped temp directories
 
-Status: approved 2026-11-29. Ships as three stacked PRs.
+Status: approved 2026-11-29. PRs 1 (#1054) and 3 (#1056) shipped; PR 2 (#1055,
+the FileCacher duplication below) is deferred for more thought.
 
 ## Problem
 
@@ -125,7 +126,7 @@ contains both `<app>` and every problem, so boxes stay in the system temp dir.
 `tempdirs` records the real system temp dir before redirecting `tempfile`, and
 `box_root()` uses that.
 
-### FileCacher duplication
+### FileCacher duplication (deferred: #1055)
 
 Once `put_file_from_fobj` has committed a file to a storage backend that can
 hand out a symlink for it, the temp copy is replaced by a symlink to the stored
@@ -143,7 +144,8 @@ compressed.
 1. **`fix/sandbox-leaks`** -- `try/finally` around the two sandbox context
    managers; the DomJudge probe dir is removed when the runner closes.
 2. **`perf/filecacher-no-duplicate`** -- symlink instead of a full copy after a
-   commit.
+   commit. Deferred; without it the duplicate copy still exists, but it now lives
+   in the temp sessions rather than `/tmp`.
 3. **`feat/scoped-temp-dirs`** -- `tempdirs`, the catch-all, every call site,
    viewer files, `rbx clear -g` pruning.
 
