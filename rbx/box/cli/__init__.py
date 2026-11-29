@@ -384,6 +384,13 @@ def main(
     # Load .env variables.
     utils.load_dotenv()
 
+    # From here on every temp file rbx -- or a compiler, a solution, anything it
+    # spawns -- writes lands under the app dir, on the disk rbx's caches are on,
+    # rather than in a system /tmp that may be a small tmpfs. See `tempdirs`.
+    from rbx.box import tempdirs
+
+    tempdirs.redirect_process_tempdir()
+
     # Note: when both this callback and the contest sub-app callback fire
     # in one process, the sub-app's -C runs later and wins (local override).
     contest_state.apply_cli_selection(contest_id)

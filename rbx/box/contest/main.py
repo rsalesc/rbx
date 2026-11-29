@@ -16,7 +16,16 @@ import syncer
 import typer
 
 from rbx import annotations, console, utils
-from rbx.box import cd, creation, issues, naming, presets, summary, yaml_include
+from rbx.box import (
+    cd,
+    creation,
+    issues,
+    naming,
+    presets,
+    summary,
+    tempdirs,
+    yaml_include,
+)
 from rbx.box.contest import (
     contest_package,
     contest_state,
@@ -234,7 +243,7 @@ def add_variant(
 
     fetch_info = presets.get_preset_fetch_info_with_fallback(preset)
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=tempdirs.nearest_tmp()) as tmp:
         scratch = pathlib.Path(tmp)
         if fetch_info is None:
             # `None` means: use the active preset in the cwd. Install it into

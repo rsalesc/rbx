@@ -164,7 +164,12 @@ class DockerRuntime:
     # -- configuration -----------------------------------------------------
 
     def box_root(self) -> pathlib.Path:
-        return pathlib.Path(tempfile.gettempdir()) / f'rbx-docker-{os.getuid()}'
+        # The *system* temp dir, not wherever rbx points `tempfile` at: that is
+        # under `~`, the default mount, and a box nested in a mount is silently
+        # dropped by Docker Desktop.
+        from rbx.box import tempdirs
+
+        return tempdirs.system_tmp() / f'rbx-docker-{os.getuid()}'
 
     def mounts(self) -> List[pathlib.Path]:
         return [utils.abspath(pathlib.Path(m).expanduser()) for m in self.cfg.mounts]

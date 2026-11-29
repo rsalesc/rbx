@@ -4,6 +4,7 @@ import pathlib
 import shutil
 from typing import Callable, Iterator, Optional, Type
 
+from rbx.box import tempdirs
 from rbx.config import CACHE_DIR_NAME, get_app_path
 from rbx.grading.caching import DependencyCache
 from rbx.grading.judge.cacher import FileCacher
@@ -79,6 +80,16 @@ def wipe_cache_dir(cache_dir: pathlib.Path) -> None:
         return
     for entry in cache_dir.iterdir():
         if entry.suffix == '.lock':
+            continue
+        if (
+            entry.name == tempdirs.TMP_DIR_NAME
+            and entry.is_dir()
+            and not entry.is_symlink()
+        ):
+            # Whoever wipes holds the cache exclusively, so every session left in
+            # `tmp/` is either dead or this very process's -- which may well be
+            # in use (a sandbox box, a file cache) and must survive.
+            tempdirs.prune_dead_sessions(entry)
             continue
         if entry.is_dir() and not entry.is_symlink():
             shutil.rmtree(str(entry), ignore_errors=True)
@@ -172,12 +183,16 @@ def get_global_cache_storage() -> Storage:
 
 @functools.cache
 def get_global_file_cacher() -> FileCacher:
-    return FileCacher(get_global_cache_storage())
+    return FileCacher(get_global_cache_storage(), temp_root=tempdirs.global_tmp())
 
 
 @functools.cache
 def get_global_dependency_cache() -> DependencyCache:
-    return DependencyCache(get_global_cache_dir(), get_global_file_cacher())
+    return DependencyCache(
+        get_global_cache_dir(),
+        get_global_file_cacher(),
+        temp_root=tempdirs.global_tmp(),
+    )
 
 
 @functools.cache
@@ -195,6 +210,7 @@ def get_global_sandbox_type() -> Type[SandboxBase]:
 def get_new_global_sandbox() -> Iterator[SandboxBase]:
     sandbox = get_global_sandbox_type()(
         file_cacher=get_global_file_cacher(),
+        temp_dir=tempdirs.global_tmp(),
     )
     # See `package.get_new_sandbox`: the box must go on every way out.
     try:

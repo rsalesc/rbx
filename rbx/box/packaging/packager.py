@@ -17,6 +17,7 @@ from rbx.box import (
     limits_info,
     naming,
     package,
+    tempdirs,
 )
 from rbx.box.contest import contest_package
 from rbx.box.contest.schema import ContestProblem, ContestStatement
@@ -430,7 +431,11 @@ async def run_packager(
         # in for the tree because unzipping drops the 0o755 bits the judge's
         # per-language scripts need.
         if into_dir is None:
-            into_dir = pathlib.Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            into_dir = pathlib.Path(
+                stack.enter_context(
+                    tempfile.TemporaryDirectory(dir=tempdirs.problem_tmp())
+                )
+            )
         stack.enter_context(limits_info.use_profile(packager_cls.name()))
         result_path = await packager.package(
             package.get_build_path(), into_dir, built_statements

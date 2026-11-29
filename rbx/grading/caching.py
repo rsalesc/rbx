@@ -399,11 +399,18 @@ class DependencyCache:
     cacher: FileCacher
     lock: BaseAsyncFileLock
 
-    def __init__(self, root: pathlib.Path, cacher: FileCacher):
+    def __init__(
+        self,
+        root: pathlib.Path,
+        cacher: FileCacher,
+        temp_root: Optional[pathlib.Path] = None,
+    ):
+        """temp_root: where the transient database goes; None means the default
+        temp dir."""
         self.root = root
         self.cacher = cacher
         self.db = SqliteDict(self._cache_name(), autocommit=True, outer_stack=False)
-        tmp_dir = pathlib.Path(tempfile.mkdtemp())
+        tmp_dir = pathlib.Path(tempfile.mkdtemp(dir=temp_root))
         self.transient_db = SqliteDict(
             str(tmp_dir / '.cache_db'), autocommit=True, outer_stack=False
         )

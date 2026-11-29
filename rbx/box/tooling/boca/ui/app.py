@@ -1,7 +1,6 @@
 import asyncio
 import difflib
 import json
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, List, Optional
 
@@ -14,6 +13,7 @@ from textual.reactive import reactive
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Input, Select, Static
 
+from rbx.box import tempdirs
 from rbx.box.schema import ExpectedOutcome
 from rbx.box.solutions import (
     get_full_ui_friendly_outcome_markup_verdict,
@@ -94,7 +94,9 @@ class BocaRunsApp(CrashReportingMixin, App):
         self._runs_by_problem: dict[str, List[BocaRun]] = {}
         self._runs_by_team: dict[str, List[BocaRun]] = {}
         self._runs_by_problem_user: dict[tuple[str, str], List[BocaRun]] = {}
-        self._tmp_dir = Path(tempfile.gettempdir()) / 'rbx_boca_viewer'
+        # Files opened in external viewers, which may outlive rbx: the viewer
+        # folder prunes day-old entries rather than removing them at exit.
+        self._tmp_dir = tempdirs.viewer_tmp() / 'rbx_boca_viewer'
         self._tmp_dir.mkdir(parents=True, exist_ok=True)
         self._selected_key: Optional[str] = None
         self._highlighted_key: Optional[str] = None

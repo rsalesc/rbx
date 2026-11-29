@@ -5,7 +5,7 @@ from typing import List, Optional, Set, Tuple, Union
 from pydantic import BaseModel
 
 from rbx import console, utils
-from rbx.box import checkers, graders, package, validators
+from rbx.box import checkers, graders, package, tempdirs, validators
 from rbx.box.schema import (
     CheckerTest,
     CodeItem,
@@ -406,6 +406,6 @@ async def run_checker_unit_tests(progress: StatusProgress, tmpd: pathlib.Path):
 
 
 async def run_unit_tests(progress: StatusProgress):
-    with tempfile.TemporaryDirectory() as tmpd:
+    with tempfile.TemporaryDirectory(dir=tempdirs.problem_tmp()) as tmpd:
         await run_validator_unit_tests(progress, pathlib.Path(tmpd))
         await run_checker_unit_tests(progress, pathlib.Path(tmpd))

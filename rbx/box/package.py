@@ -17,7 +17,14 @@ import typer
 from filelock import BaseAsyncFileLock
 
 from rbx import console, utils
-from rbx.box import cd, environment, global_package, path_resolution, yaml_include
+from rbx.box import (
+    cd,
+    environment,
+    global_package,
+    path_resolution,
+    tempdirs,
+    yaml_include,
+)
 from rbx.box.environment import (
     get_language_by_extension_or_nil,
     get_sandbox_type,
@@ -241,12 +248,16 @@ def get_cache_storage(root: pathlib.Path = pathlib.Path()) -> Storage:
 
 @functools.cache
 def get_dependency_cache(root: pathlib.Path = pathlib.Path()) -> DependencyCache:
-    return DependencyCache(get_problem_cache_dir(root), get_file_cacher(root))
+    return DependencyCache(
+        get_problem_cache_dir(root),
+        get_file_cacher(root),
+        temp_root=tempdirs.problem_tmp(root),
+    )
 
 
 @functools.cache
 def get_file_cacher(root: pathlib.Path = pathlib.Path()) -> FileCacher:
-    return FileCacher(get_cache_storage(root))
+    return FileCacher(get_cache_storage(root), temp_root=tempdirs.problem_tmp(root))
 
 
 @utils.loop_agnostic_async_cache
@@ -265,7 +276,10 @@ async def get_digest_as_string(
 
 @contextlib.contextmanager
 def get_new_sandbox(root: pathlib.Path = pathlib.Path()) -> Iterator[SandboxBase]:
-    sandbox = get_sandbox_type()(file_cacher=get_file_cacher(root), temp_dir=TEMP_DIR)
+    sandbox = get_sandbox_type()(
+        file_cacher=get_file_cacher(root),
+        temp_dir=TEMP_DIR if TEMP_DIR is not None else tempdirs.problem_tmp(root),
+    )
     # In a `finally`: a run that fails inside the block -- a full disk during a
     # compile, say -- would otherwise strand its box, and the next retry would
     # find even less room.
