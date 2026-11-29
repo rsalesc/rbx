@@ -701,9 +701,21 @@ class MojPackager(BasePackager):
         ones `run_packager` builds. A statement MOJ has no slot for (`ru`, a
         second `pt`) would only cost a pdflatex run -- or fail the whole build,
         when rbx's template cannot typeset it."""
+        return list(dict.fromkeys(st.language for st in self._shipped_statements()))
+
+    def get_statement_for_language_or_null(self, lang: str) -> Optional[Statement]:
+        """The statement this package ships in `lang`, which `run_packager`
+        builds: not merely the first one declared in it, which may be one the
+        selection skipped (a PDF declared above the rbxTeX statement)."""
+        for statement in self._shipped_statements():
+            if statement.language == lang:
+                return statement
+        return super().get_statement_for_language_or_null(lang)
+
+    def _shipped_statements(self) -> List[Statement]:
         selection = self._select_statements()
         shipped = [selection.main, *selection.translations.values()]
-        return list(dict.fromkeys(st.language for st in shipped if st is not None))
+        return [statement for statement in shipped if statement is not None]
 
     def _select_statements(self) -> moj_statement.StatementSelection:
         """The statements this package ships: the main one for the canonical

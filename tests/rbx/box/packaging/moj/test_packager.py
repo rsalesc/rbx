@@ -1413,6 +1413,51 @@ def test_builds_only_the_statements_it_ships(testing_pkg, monkeypatch):
     assert packager.languages() == ['pt', 'en', 'es']
 
 
+def test_builds_the_selected_statement_of_a_language(testing_pkg, monkeypatch):
+    # `run_packager` maps each language back to a statement; it must be the one
+    # the selection ships, not a PDF declared above it in the same language.
+    minimal_package(testing_pkg)
+    with_statements(testing_pkg, monkeypatch, PT_BLOCKS, languages=('pt',))
+    testing_pkg.add_file('statement/pt.pdf').write_bytes(b'%PDF-1.4\n')
+    testing_pkg.yml.statements = [
+        Statement(
+            language='pt',
+            variant='scan',
+            file=pathlib.Path('statement/pt.pdf'),
+            type=StatementType.PDF,
+        ),
+        *testing_pkg.yml.statements,
+    ]
+    testing_pkg.save()
+
+    packager = MojPackager([], timing_mode=JudgeCalibrated())
+
+    assert packager.languages() == ['pt']
+    assert packager.get_statement_for_language_or_die('pt').type == (
+        StatementType.rbxTeX
+    )
+
+
+def test_an_rbx_markdown_statement_ships(testing_pkg):
+    # rbxMarkdown statements produce blocks too, so MOJ can convert them.
+    minimal_package(testing_pkg)
+    testing_pkg.add_file('statement/statement-pt.rbx.md').write_text('')
+    testing_pkg.yml.statements = [
+        Statement(
+            language='pt',
+            file=pathlib.Path('statement/statement-pt.rbx.md'),
+            type=StatementType.rbxMarkdown,
+        )
+    ]
+    testing_pkg.save()
+
+    selection = moj_statement.select_statements()
+
+    assert selection.main is not None
+    assert selection.main.type == StatementType.rbxMarkdown
+    assert selection.skipped == []
+
+
 def test_a_pdf_statement_is_skipped_with_a_reason(testing_pkg, tmp_path, capsys):
     # MOJ's Markdown is converted from rbxTeX blocks, which a PDF statement --
     # what a Polygon import falls back to -- does not have.

@@ -119,6 +119,8 @@ def _populate_tests(
         group = 'samples' if test.sample else 'tests'
         tests_per_group[group].append((d + 1, test))
 
+    # Wide enough that `testcaseGlob`'s lexicographic order is Polygon's order.
+    width = max(3, len(str(len(testset.tests))))
     generators: Dict[str, Generator] = {}
     pkg.testcases = []
     for group, tests in tests_per_group.items():
@@ -130,13 +132,14 @@ def _populate_tests(
         for i, test in tests:
             input_path = pkg_path / _input_path(testset, i)
             if input_path.is_file():
-                dest_input_path = into_path / group_dir / f'{i:03d}.in'
+                dest_name = f'{i:0{width}d}.in'
+                dest_input_path = into_path / group_dir / dest_name
                 dest_input_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(input_path, dest_input_path)
                 answer_path = pkg_path / _answer_path(testset, i)
                 if answer_path.is_file():
                     shutil.copy(answer_path, dest_input_path.with_suffix('.ans'))
-                script_lines.append(f'@copy {(group_dir / f"{i:03d}.in").as_posix()}')
+                script_lines.append(f'@copy {(group_dir / dest_name).as_posix()}')
                 continue
 
             all_present = False
@@ -145,6 +148,17 @@ def _populate_tests(
                     f'[error]Test [item]#{i}[/item] is missing from the package '
                     f'([item]{_input_path(testset, i)}[/item]) and has no generator '
                     'command to rebuild it from.[/error]'
+                )
+                raise typer.Exit(1)
+            if test.from_file is not None:
+                # rbx calls a generator for its stdout, while this one writes
+                # several files: rebuilt from `cmd`, the test would be wrong.
+                console.console.print(
+                    f'[error]Test [item]#{i}[/item] comes from file '
+                    f'[item]{test.from_file}[/item] of the multi-file generator '
+                    f'[item]{test.cmd}[/item], which rbx cannot rebuild. Import a '
+                    'full (linux or windows) Polygon package instead, which '
+                    'carries every test.[/error]'
                 )
                 raise typer.Exit(1)
             name = test.cmd.split()[0]
@@ -171,8 +185,9 @@ def _populate_tests(
 def _populate_titles(problem: Problem, pkg: Package):
     titles = {}
     for name in problem.names:
-        iso639_code = lang.lang_to_code(name.language)
-        titles[iso639_code] = name.value
+        iso639_code = _language_code(name.language)
+        if iso639_code is not None:
+            titles[iso639_code] = name.value
     pkg.titles = titles
 
 
@@ -187,43 +202,85 @@ _STATEMENT_SECTIONS = [
     ('notes', 'notes.tex'),
 ]
 
-# What a sections directory holds besides the sections and the figures: the
-# title (rbx takes it from `<names>`) and the tutorial. The examples
-# (`example.NN`) are skipped too, since rbx builds them from the `samples` group.
-_NON_ASSET_SECTION_FILES = {'name.tex', 'tutorial.tex'} | {
-    file for _, file in _STATEMENT_SECTIONS
+# What a statement can cite with `\includegraphics`. Anything else in a sections
+# directory -- a setter's `.sty`, a `.ftl` -- stays out: the statement is
+# rendered with rbx's template, whose own files it would collide with.
+_FIGURE_SUFFIXES = {
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.gif',
+    '.bmp',
+    '.svg',
+    '.pdf',
+    '.eps',
+    '.webp',
 }
 
 
-def _import_tex_statement(
-    language: str, pkg_path: pathlib.Path, into_path: pathlib.Path
-) -> Optional[BoxStatement]:
-    """Rebuild a Polygon statement as rbxTeX, one block per section, with its
-    figures beside it."""
-    sections_dir = pkg_path / 'statement-sections' / language
-    if not sections_dir.is_dir():
+def _language_code(language: str) -> Optional[str]:
+    """The ISO 639-1 code of a Polygon language name (`english` -> `en`)."""
+    try:
+        return lang.lang_to_code(language)
+    except Exception:
+        console.console.print(
+            f'[warning]Polygon language [item]{language}[/item] has no ISO 639-1 '
+            'code; skipping what the package has in it.[/warning]'
+        )
         return None
 
-    iso639_code = lang.lang_to_code(language)
-    statement_dir = pathlib.Path('statement') / iso639_code
-    (into_path / statement_dir).mkdir(parents=True, exist_ok=True)
 
+def _read_section(path: pathlib.Path, charset: str) -> Optional[str]:
+    try:
+        return path.read_text(encoding=charset)
+    except (LookupError, UnicodeDecodeError):
+        return None
+
+
+def _import_tex_statement(
+    statement: Statement, pkg_path: pathlib.Path, into_path: pathlib.Path
+) -> Optional[BoxStatement]:
+    """Rebuild a Polygon statement as rbxTeX, one block per section, with its
+    figures beside it. None when the package has no sections for it, or when
+    they cannot be decoded with the charset it declares."""
+    sections_dir = pkg_path / 'statement-sections' / statement.language
+    iso639_code = _language_code(statement.language)
+    if not sections_dir.is_dir() or iso639_code is None:
+        return None
+
+    charset = statement.charset or 'utf-8'
     blocks = []
     for block, file in _STATEMENT_SECTIONS:
         section_path = sections_dir / file
         if not section_path.is_file():
             continue
-        content = section_path.read_text(encoding='utf-8').strip()
+        content = _read_section(section_path, charset)
+        if content is None:
+            console.console.print(
+                f'[warning]Cannot read [item]{section_path.relative_to(pkg_path)}'
+                f'[/item] as [item]{charset}[/item]; falling back to the '
+                f'[item]{statement.language}[/item] PDF statement, if any.[/warning]'
+            )
+            return None
+        content = content.strip()
         if not content:
             continue
-        blocks.append(f'%- block {block}\n{content}\n%- endblock\n')
+        # Raw: rbxTeX is a Jinja template whose line statements start with `%-`
+        # and comments with `\#{`, both plain LaTeX in a Polygon section (a
+        # `%-----` banner would fail the build, a `\#{x}` would vanish).
+        blocks.append(
+            f'%- block {block}\n\\BLOCK{{raw}}\n{content}\n\\BLOCK{{endraw}}\n'
+            '%- endblock\n'
+        )
 
-    for asset in sorted(sections_dir.iterdir()):
-        if not asset.is_file() or asset.name in _NON_ASSET_SECTION_FILES:
+    statement_dir = pathlib.Path('statement') / iso639_code
+    (into_path / statement_dir).mkdir(parents=True, exist_ok=True)
+    for asset in sorted(sections_dir.rglob('*')):
+        if not asset.is_file() or asset.suffix.lower() not in _FIGURE_SUFFIXES:
             continue
-        if asset.name.startswith('example.'):
-            continue
-        shutil.copy(asset, into_path / statement_dir / asset.name)
+        dest = into_path / statement_dir / asset.relative_to(sections_dir)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(asset, dest)
 
     statement_path = statement_dir / 'statement.rbx.tex'
     (into_path / statement_path).write_text('\n'.join(blocks))
@@ -234,8 +291,10 @@ def _import_tex_statement(
 
 def _import_pdf_statement(
     statement: Statement, pkg_path: pathlib.Path, into_path: pathlib.Path
-) -> BoxStatement:
-    iso639_code = lang.lang_to_code(statement.language)
+) -> Optional[BoxStatement]:
+    iso639_code = _language_code(statement.language)
+    if iso639_code is None:
+        return None
     statement_path = pathlib.Path('statement') / iso639_code / 'statement.pdf'
     (into_path / statement_path).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(pkg_path / statement.path, into_path / statement_path)
@@ -254,10 +313,13 @@ def _populate_statements(
     """One statement per Polygon language: its TeX sections as rbxTeX when the
     package has them, which every packager can render, else its PDF."""
     languages: List[str] = []
+    tex_per_language: Dict[str, Statement] = {}
     pdf_per_language: Dict[str, Statement] = {}
     for statement in problem.statements:
         if statement.language not in languages:
             languages.append(statement.language)
+        if statement.type == 'application/x-tex':
+            tex_per_language.setdefault(statement.language, statement)
         if statement.type == 'application/pdf':
             pdf_per_language.setdefault(statement.language, statement)
 
@@ -265,7 +327,11 @@ def _populate_statements(
     pkg_statements: List[BoxStatement] = []
     found_main = False
     for language in languages:
-        pkg_statement = _import_tex_statement(language, pkg_path, into_path)
+        pkg_statement = None
+        if language in tex_per_language:
+            pkg_statement = _import_tex_statement(
+                tex_per_language[language], pkg_path, into_path
+            )
         if pkg_statement is None and language in pdf_per_language:
             pkg_statement = _import_pdf_statement(
                 pdf_per_language[language], pkg_path, into_path
@@ -396,18 +462,35 @@ def _copy_checker(
     )
 
 
+def _refuse_graders(problem: Problem):
+    """Refuse a problem with a grader -- a resource Polygon compiles together
+    with every solution (`for-types`) -- up front: its solutions do not compile
+    without it, and the import does not bring it over."""
+    graders = [
+        file.path
+        for file in problem.files
+        if file.for_types is not None
+        and any(asset.name == 'solution' for asset in file.assets)
+    ]
+    if graders:
+        console.console.print(
+            f'[error]Problems with a grader ([item]{", ".join(graders)}[/item]) '
+            'cannot be imported from Polygon yet.[/error]'
+        )
+        raise typer.Exit(1)
+
+
 def _copy_interactor(
     problem: Problem, pkg: Package, pkg_path: pathlib.Path, into_path: pathlib.Path
 ):
     if problem.interactor is None:
         return
-    shutil.copy(pkg_path / problem.interactor.source.path, into_path / 'interactor.cpp')
-
     if not _is_cpp_source(problem.interactor.source):
         console.console.print(
             f'[error]Only C++ interactor is supported, got [item]{problem.interactor.source.type}[/item][/error]',
         )
         raise typer.Exit(1)
+    shutil.copy(pkg_path / problem.interactor.source.path, into_path / 'interactor.cpp')
 
     pkg.type = TaskType.COMMUNICATION
     pkg.interactor = Interactor(
@@ -454,6 +537,7 @@ class PolygonImporter(BaseImporter):
             raise typer.Exit(1)
 
         problem = Problem.from_xml(problem_xml.read_bytes())
+        _refuse_graders(problem)
         testset = _get_main_testset(problem)
 
         if testset.timelimit is None:

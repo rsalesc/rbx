@@ -62,6 +62,10 @@ class Test(BaseXmlModel, search_mode='unordered'):
     # token names one of the problem's executables.
     cmd: Optional[str] = attr(default=None)
 
+    # Which of the files a multi-file generator writes holds this test
+    # (`multigen 10 > $` writes `1`, `2`, ...).
+    from_file: Optional[str] = attr('from-file', default=None)
+
 
 class Dependency(BaseXmlModel, search_mode='unordered'):
     group: str = attr()

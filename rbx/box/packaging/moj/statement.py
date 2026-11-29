@@ -47,7 +47,7 @@ from rbx.box.statements.markdown_export import (
     check_moj_gate,
     convert_tex_to_markdown,
 )
-from rbx.box.statements.schema import Statement, StatementType
+from rbx.box.statements.schema import Statement
 from rbx.box.testcase_sample_utils import StatementSample
 
 # The group rbx reserves for samples. Sample test names ignore it (they are
@@ -342,22 +342,21 @@ def select_statements(main_language: Optional[str] = None) -> StatementSelection
     `enunciado.pt.md` would be shipping a file nothing reads.
     """
     pkg = package.find_problem_package_or_die()
-    # The Markdown is converted from the statement's blocks, which only an
-    # rbxTeX statement has: a PDF (what a Polygon import falls back to), TeX or
-    # Markdown one cannot be turned into a MOJ statement.
+    # The Markdown is converted from the statement's blocks, which only an rbx
+    # statement (rbxTeX, rbxMarkdown) has: a PDF (what a Polygon import falls
+    # back to), TeX or Markdown one cannot be turned into a MOJ statement.
     skipped: List[tuple[Statement, str]] = [
         (
             statement,
-            'MOJ statements are converted from [item]rbxTeX[/item], and this one '
-            f'is [item]{statement.type.name}[/item]',
+            'MOJ statements are converted from [item]rbxTeX[/item] or '
+            f'[item]rbxMarkdown[/item], and this one is [item]{statement.type.name}'
+            '[/item]',
         )
         for statement in pkg.expanded_statements
-        if statement.type != StatementType.rbxTeX
+        if not statement.type.is_rbx()
     ]
     statements = [
-        statement
-        for statement in pkg.expanded_statements
-        if statement.type == StatementType.rbxTeX
+        statement for statement in pkg.expanded_statements if statement.type.is_rbx()
     ]
     if not statements:
         return StatementSelection(main=None, translations={}, skipped=skipped)
