@@ -548,3 +548,28 @@ async def test_the_record_does_not_carry_across_servers(
     assert len(first.uploads) == 1
     assert len(second.uploads) == 1
     assert second.submitted == ['sol.cpp']
+
+
+async def test_the_probe_build_dir_is_removed_after_staging(
+    testing_pkg, tmp_path, monkeypatch
+):
+    """The probe tree and zip are only needed for the upload.
+
+    They used to go to a `mkdtemp` nobody removed, so every `rbx time --runner
+    domjudge` left a whole package behind in the system temp dir -- on the reuse
+    fast path too, which builds the probe to fingerprint it and then returns.
+    """
+    import tempfile
+
+    private_tmp = tmp_path / 'system-tmp'
+    private_tmp.mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(private_tmp))
+    minimal_package(testing_pkg)
+    fake = FakeApi().install(monkeypatch)
+    ctx = context(tmp_path)
+
+    await time_run(ctx)  # uploads
+    await time_run(ctx)  # reuses
+
+    assert len(fake.uploads) == 1
+    assert list(private_tmp.glob('rbx-domjudge-probe-*')) == []

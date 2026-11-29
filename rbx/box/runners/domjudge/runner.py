@@ -236,43 +236,47 @@ class DomjudgeRunner:
         problem_id = staging.probe_problem_id(slug, ctx.purpose)
         self._problem_id = problem_id
 
-        packager, zip_path, fingerprint = await self._build_probe(
-            ctx, problem_id, timelimit_ms
-        )
-        self._packager = packager
-        self._fingerprint = fingerprint
-
-        if await self._is_already_staged(problem_id, fingerprint):
-            # Said out loud, because otherwise it is unobservable: everything
-            # above is spinner text that vanishes, so a setter watching two
-            # phases go past would have no way to tell the cheap one from the
-            # expensive one.
-            console.console.print(
-                f'[status]domjudge[/status] · {api.server} · reused `{problem_id}`, '
-                f'package unchanged since the last upload.'
+        # The probe tree and zip are needed only until the upload: build and
+        # stage inside one temporary directory so they go on every way out,
+        # the reuse fast path and a failed upload included.
+        with tempfile.TemporaryDirectory(prefix='rbx-domjudge-probe-') as build_dir:
+            packager, zip_path, fingerprint = await self._build_probe(
+                ctx, problem_id, timelimit_ms, pathlib.Path(build_dir)
             )
-            return
+            self._packager = packager
+            self._fingerprint = fingerprint
 
-        # Cleared *before* the upload, not after: from the moment the server
-        # starts receiving a new package, the recorded fingerprint no longer
-        # describes what is up there. A crash mid-upload must leave the next run
-        # re-uploading, never trusting a stale record.
-        _forget_upload(api.server, problem_id)
+            if await self._is_already_staged(problem_id, fingerprint):
+                # Said out loud, because otherwise it is unobservable: everything
+                # above is spinner text that vanishes, so a setter watching two
+                # phases go past would have no way to tell the cheap one from the
+                # expensive one.
+                console.console.print(
+                    f'[status]domjudge[/status] · {api.server} · reused `{problem_id}`, '
+                    f'package unchanged since the last upload.'
+                )
+                return
 
-        if ctx.progress:
-            ctx.progress.update(f'Uploading the probe package to `{problem_id}`...')
+            # Cleared *before* the upload, not after: from the moment the server
+            # starts receiving a new package, the recorded fingerprint no longer
+            # describes what is up there. A crash mid-upload must leave the next run
+            # re-uploading, never trusting a stale record.
+            _forget_upload(api.server, problem_id)
 
-        await staging.stage_problem(api, self._contest, problem_id, zip_path)
-        _record_upload(api.server, problem_id, fingerprint)
+            if ctx.progress:
+                ctx.progress.update(f'Uploading the probe package to `{problem_id}`...')
 
-        # One durable line, because everything above is spinner text that
-        # vanishes. This is the only evidence afterwards that a phase re-uploaded
-        # -- which the validation phase must, since the limits it measures under
-        # live in the package.
-        console.console.print(
-            f'[status]domjudge[/status] · {api.server} · staged `{problem_id}` '
-            f'at a {timelimit_ms} ms limit.'
-        )
+            await staging.stage_problem(api, self._contest, problem_id, zip_path)
+            _record_upload(api.server, problem_id, fingerprint)
+
+            # One durable line, because everything above is spinner text that
+            # vanishes. This is the only evidence afterwards that a phase re-uploaded
+            # -- which the validation phase must, since the limits it measures under
+            # live in the package.
+            console.console.print(
+                f'[status]domjudge[/status] · {api.server} · staged `{problem_id}` '
+                f'at a {timelimit_ms} ms limit.'
+            )
 
     async def _is_already_staged(self, problem_id: str, fingerprint: str) -> bool:
         """Whether the server already holds exactly this package, under this id.
@@ -301,7 +305,11 @@ class DomjudgeRunner:
         return any(problem.get('id') == problem_id for problem in problems)
 
     async def _build_probe(
-        self, ctx: RunContext, problem_id: str, timelimit_ms: int
+        self,
+        ctx: RunContext,
+        problem_id: str,
+        timelimit_ms: int,
+        build_dir: pathlib.Path,
     ) -> Tuple[DomjudgePackager, pathlib.Path, str]:
         """Build the throwaway package this run measures against.
 
@@ -319,7 +327,6 @@ class DomjudgeRunner:
             probe=ProbePackage(problem_id=problem_id, timelimit_ms=timelimit_ms),
         )
 
-        build_dir = pathlib.Path(tempfile.mkdtemp(prefix='rbx-domjudge-probe-'))
         into_dir = build_dir / 'package'
         try:
             zip_path = await packager.package(build_dir, into_dir, [])
