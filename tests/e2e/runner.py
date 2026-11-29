@@ -32,6 +32,7 @@ import pytest
 from typer.testing import CliRunner
 
 from rbx import testing_utils
+from rbx.box import tempdirs
 from rbx.box.cli import app as rbx_app
 from rbx.box.contest import contest_state
 from rbx.box.presets import get_preset_yaml
@@ -356,7 +357,14 @@ class E2EScenarioItem(pytest.Item):
                 # sets `-C <id>` does not leak its variant id into the next
                 # scenario run in the same process. Mirrors the autouse
                 # `_isolate_global_state` fixture in tests/rbx/conftest.py.
-                with _scenario_patches(self.scenario), _snapshot_e2e_contextvars():
+                # The CLI callback redirects `tempfile` and TMPDIR to rbx's global
+                # temp session; undo it after the scenario, as
+                # `_isolate_global_state` does for unit tests.
+                with (
+                    _scenario_patches(self.scenario),
+                    _snapshot_e2e_contextvars(),
+                    tempdirs.preserved_process_tempdir(),
+                ):
                     for step in self.scenario.steps:
                         # Every step models a separate `rbx` invocation, which
                         # in production is a separate process with empty caches.
@@ -369,6 +377,9 @@ class E2EScenarioItem(pytest.Item):
                         run_step(self.path, self.scenario.name, step, pkg_dir)
             finally:
                 polygon_capture.reset_capture_dir()
+                # Each problem session holds a lock fd; the global one backs the
+                # session-scoped global caches and stays.
+                tempdirs.release_sessions(keep=tempdirs.global_root())
                 testing_utils.clear_all_functools_cache()
                 try:
                     loop.run_until_complete(loop.shutdown_asyncgens())
