@@ -442,14 +442,33 @@ class FileCacher:
                 # we get a chance to open it.
                 #
                 # Only store file when not in transient mode.
+                symlink_target: Optional[pathlib.Path] = None
                 if not grading_context.is_transient():
                     with open(dst.name, 'rb') as src:
                         pending_file = await self.backend.create_file(digest)
                         if pending_file is not None:
                             storage.copyfileobj(src, pending_file.fd, self.CHUNK_SIZE)
                             await self.backend.commit_file(pending_file, metadata)
+                    try:
+                        symlink_target = await self.backend.path_for_symlink(digest)
+                    except KeyError:
+                        symlink_target = None
 
-                os.rename(dst.name, cache_file_path)
+                if symlink_target is not None:
+                    # The backend now holds an uncompressed copy, so keep a
+                    # symlink to it -- what `_load` would create for this digest
+                    # anyway -- rather than a second full copy of every stored
+                    # file (binaries, precompiled headers, every test) for the
+                    # rest of the run. Staged and renamed in, like `_load` does,
+                    # so the entry is never observably missing.
+                    temp_link_path = self.temp_dir / f'_link{os.urandom(8).hex()}'
+                    temp_link_path.symlink_to(symlink_target.absolute())
+                    temp_link_path.replace(cache_file_path)
+                    os.unlink(dst.name)
+                else:
+                    # Transient, compressed, or a backend that stores nothing:
+                    # this copy is the only readable one.
+                    os.rename(dst.name, cache_file_path)
 
             return digest
 
