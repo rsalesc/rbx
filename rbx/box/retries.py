@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from typing import Awaitable, Callable, List, Optional
 
 from rbx import utils
-from rbx.box import package
+from rbx.box import package, tempdirs
 from rbx.box.setter_config import RepeatsConfig, get_setter_config
 from rbx.grading.steps import Evaluation, Outcome
 
@@ -45,7 +45,7 @@ def _merge_evaluations(eval_a: Evaluation, eval_b: Evaluation) -> Evaluation:
 @contextmanager
 def _temp_retry_dir():
     """Create a temporary directory for retry artifacts."""
-    temp_dir = tempfile.mkdtemp(prefix='rbx_retry_')
+    temp_dir = tempfile.mkdtemp(prefix='rbx_retry_', dir=tempdirs.problem_tmp())
     try:
         yield pathlib.Path(temp_dir)
     finally:

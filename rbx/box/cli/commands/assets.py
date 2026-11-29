@@ -19,6 +19,7 @@ from rbx.annotations import PackagePath
 from rbx.box import (
     compile,
     package,
+    tempdirs,
     validators,
 )
 from rbx.box.header import generate_header
@@ -140,7 +141,7 @@ async def validate(
     input = console.multiline_prompt('Testcase input')
 
     if path is None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=tempdirs.problem_tmp()) as tmpdir:
             tmppath = pathlib.Path(tmpdir) / '000.in'
             tmppath.write_text(input)
 

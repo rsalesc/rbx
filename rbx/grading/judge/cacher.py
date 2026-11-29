@@ -60,8 +60,13 @@ class FileCacher:
         backend: storage.Storage,
         shared: bool = False,
         folder: Optional[pathlib.Path] = None,
+        temp_root: Optional[pathlib.Path] = None,
     ):
-        """Initialize."""
+        """Initialize.
+
+        temp_root: where the private cache directory of a non-shared cacher
+            goes. None means the default temp dir.
+        """
 
         self.backend = backend
         self.shared = shared
@@ -73,7 +78,7 @@ class FileCacher:
             self._create_directory_or_die(folder)
 
         if not self.is_shared():
-            self.file_dir = pathlib.Path(tempfile.mkdtemp())
+            self.file_dir = pathlib.Path(tempfile.mkdtemp(dir=temp_root))
             # Delete this directory on exit since it has a random name and
             # won't be used again.
             atexit.register(

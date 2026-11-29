@@ -1,6 +1,7 @@
 # Scoped temp directories
 
-Status: approved 2026-11-29. Ships as three stacked PRs.
+Status: approved 2026-11-29. PRs 1 (#1054) and 3 (#1056) shipped; PR 2 (#1055,
+the FileCacher duplication below) is deferred for more thought.
 
 ## Problem
 
@@ -49,9 +50,10 @@ from the setter's own folders, and `rbx clear` reaches none of it.
 ### Where temp files go
 
 ```
-<app>/tmp/<session>/            catch-all: tempfile.tempdir, and TMPDIR for children
+<app>/tmp/<session>/            catch-all (tempfile.tempdir, TMPDIR for children)
+                                and every sandbox box, problem ones included
 <app>/tmp/viewer/               files handed to external programs (age-pruned)
-<problem>/.rbx/tmp/<session>/   problem-bound temp files
+<problem>/.rbx/tmp/<session>/   problem-bound temp files (file cache, packages, ...)
 <contest>/.rbx/tmp/<session>/   contest-bound temp files
 <system tmp>/rbx-docker-<uid>/  Docker boxes (unchanged)
 ```
@@ -68,6 +70,15 @@ it: `rbx clear -g` and the automatic wipe on a cache version change empty
 `<app>/.rbx`, and they can run in the very process whose `tempfile.tempdir`
 points at the catch-all.
 
+**Sandbox boxes go to the global session, problem boxes included** (a change
+made after review). A box is the cwd of every program rbx runs, and version
+managers (mise, asdf, pyenv) resolve their shims by walking up from the cwd:
+inside the problem tree they found the setter's repo config, and one was seen
+installing an interpreter in the middle of a timed run. The problem tree may also
+sit on a slow or synced filesystem (WSL's `/mnt/c`, NFS, Dropbox) that every run's
+I/O would then go through. Everything else a problem owns -- its file cache, the
+transient cache database, package trees -- stays in `<problem>/.rbx/tmp`.
+
 The grading layer keeps not importing `rbx.box`: `StupidSandbox` already takes a
 `temp_dir`; `FileCacher` and `DependencyCache` gain an optional `temp_root`. The
 box layer passes the right folder. A grading object given none falls back to
@@ -79,9 +90,19 @@ Each process owns one session folder per scope it touches, named
 `s-<pid>-<hex>` and created on first use. The folder holds `.session.lock`,
 which the owner locks exclusively (`flock`) until it exits.
 
+- **Creation.** A session is built under a hidden staging name (`.new-*`),
+  locked, then renamed into place, so every visible `s-*` folder is locked by a
+  live owner or by nobody. Creation retries on any error (a lost race with a
+  concurrent creator or pruner); if it still fails -- an unwritable or full disk
+  -- rbx warns once and uses the system temp dir, as it did before.
 - **Pruning.** When a process creates a session folder, it tries a non-blocking
   exclusive lock on each sibling's `.session.lock`. Getting it means the owner is
   dead, and the sibling is deleted. A live session is never touched, however old.
+  A staging folder, or a session without a lock file, is spared for its first
+  minute whatever its lock state: between creating its lock file and locking it,
+  a creator does not hold the lock yet.
+- **Fork.** Sessions record their owner's pid. A forked child inherits the
+  table and the exit hook, and must not remove its parent's live sessions.
 - **Exit.** An `atexit` hook removes the process's own session folders. A killed
   process leaves them for the next rbx command in that scope to prune.
 - **Wipes.** `<problem>/.rbx` can be wiped while this process holds a session in
@@ -105,7 +126,7 @@ contains both `<app>` and every problem, so boxes stay in the system temp dir.
 `tempdirs` records the real system temp dir before redirecting `tempfile`, and
 `box_root()` uses that.
 
-### FileCacher duplication
+### FileCacher duplication (deferred: #1055)
 
 Once `put_file_from_fobj` has committed a file to a storage backend that can
 hand out a symlink for it, the temp copy is replaced by a symlink to the stored
@@ -123,7 +144,8 @@ compressed.
 1. **`fix/sandbox-leaks`** -- `try/finally` around the two sandbox context
    managers; the DomJudge probe dir is removed when the runner closes.
 2. **`perf/filecacher-no-duplicate`** -- symlink instead of a full copy after a
-   commit.
+   commit. Deferred; without it the duplicate copy still exists, but it now lives
+   in the temp sessions rather than `/tmp`.
 3. **`feat/scoped-temp-dirs`** -- `tempdirs`, the catch-all, every call site,
    viewer files, `rbx clear -g` pruning.
 

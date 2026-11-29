@@ -122,12 +122,17 @@ def _isolate_global_state() -> Iterator[None]:
     from rbx.box import package as _package
     from rbx.box import state as _state
     from rbx.box import stress_manifest as _stress_manifest
+    from rbx.box import tempdirs as _tempdirs
     from rbx.box.contest import contest_state as _contest_state
     from rbx.box.sanitizers import issue_stack as _issue_stack
     from rbx.grading import grading_context as _gc
 
     original_cwd = os.getcwd()
     original_temp_dir = _package.TEMP_DIR
+    # The root Typer callback points `tempfile` and TMPDIR at rbx's global temp
+    # session; a CLI test would otherwise redirect every later test's temp files.
+    preserved_tempdir = _tempdirs.preserved_process_tempdir()
+    preserved_tempdir.__enter__()
     # The root Typer callback writes to this global and never clears it, so a
     # test that invokes the CLI leaves every later test in the same worker
     # process looking like a CLI run -- which turns on checks (the macOS stack
@@ -160,6 +165,11 @@ def _isolate_global_state() -> Iterator[None]:
         except (FileNotFoundError, OSError):
             pass
         _package.TEMP_DIR = original_temp_dir
+        preserved_tempdir.__exit__(None, None, None)
+        # Each problem a test touches gets a temp session holding a lock -- and a
+        # file descriptor. Release them, or a worker runs out of descriptors.
+        # The global session stays: the session-scoped global caches live in it.
+        _tempdirs.release_sessions(keep=_tempdirs.global_root())
         # In place: the singleton is imported by reference all over rbx.
         for field in dataclasses.fields(original_state):
             setattr(_state.STATE, field.name, getattr(original_state, field.name))

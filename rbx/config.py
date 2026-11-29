@@ -307,7 +307,14 @@ def open_editor(path: Any, *args):
     if editor is None:
         raise Exception('No editor found. Please set the EDITOR environment variable.')
     try:
-        subprocess.run([editor, str(path), *[str(arg) for arg in args]])
+        from rbx.box import tempdirs
+
+        # An editor may outlive rbx (`code` returns at once), so it gets TMPDIR
+        # as it was, not a temp session removed when rbx exits.
+        subprocess.run(
+            [editor, str(path), *[str(arg) for arg in args]],
+            env=tempdirs.external_env(),
+        )
     except FileNotFoundError:
         console.print(f'[error]Editor [item]{editor}[/item] not found.[/error]')
         console.print(
@@ -320,7 +327,13 @@ def open_editor(path: Any, *args):
 
 
 def _readonly_copy(path: pathlib.Path) -> pathlib.Path:
-    temp_file = tempfile.NamedTemporaryFile(mode='w', delete=False)
+    from rbx.box import tempdirs
+
+    # Read by an editor that may outlive rbx, so it cannot go when rbx exits:
+    # the viewer folder prunes day-old entries instead.
+    temp_file = tempfile.NamedTemporaryFile(
+        mode='w', delete=False, dir=tempdirs.viewer_tmp(), suffix=path.suffix
+    )
     shutil.copy(str(path), temp_file.name)
     temp_file.close()
     return pathlib.Path(temp_file.name)

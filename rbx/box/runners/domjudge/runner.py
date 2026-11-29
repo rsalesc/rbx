@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 import typer
 
 from rbx import console, utils
-from rbx.box import package, tasks
+from rbx.box import package, tasks, tempdirs
 from rbx.box.deferred import Deferred
 from rbx.box.exception import RbxException
 from rbx.box.generation_schema import GenerationTestcaseEntry
@@ -239,7 +239,9 @@ class DomjudgeRunner:
         # The probe tree and zip are needed only until the upload: build and
         # stage inside one temporary directory so they go on every way out,
         # the reuse fast path and a failed upload included.
-        with tempfile.TemporaryDirectory(prefix='rbx-domjudge-probe-') as build_dir:
+        with tempfile.TemporaryDirectory(
+            prefix='rbx-domjudge-probe-', dir=tempdirs.problem_tmp()
+        ) as build_dir:
             packager, zip_path, fingerprint = await self._build_probe(
                 ctx, problem_id, timelimit_ms, pathlib.Path(build_dir)
             )

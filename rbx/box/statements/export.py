@@ -31,6 +31,7 @@ import tempfile
 from typing import Dict, Iterable, List, Literal, Optional, Protocol, Set
 
 from rbx import console, utils
+from rbx.box import tempdirs
 from rbx.box.statements import polygon_utils, sample_staging
 from rbx.box.statements.build_statements import (
     get_produced_tikz_pdfs,
@@ -159,7 +160,7 @@ def get_processed_statement_blocks(
     if macros_file.is_file():
         macros = MacroDefinitions.from_json_file(macros_file)
     if 'defs' in statement_blocks.blocks:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(dir=tempdirs.nearest_tmp()) as temp_dir:
             temp_file = pathlib.Path(temp_dir) / 'defs.tex'
             temp_file.write_text(statement_blocks.blocks['defs'])
             defs_macros = demacro_utils.collect_macro_definitions(temp_file)

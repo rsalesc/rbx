@@ -683,13 +683,22 @@ class StupidSandbox(SandboxBase):
         append whole: through Docker Desktop's file share (virtiofs), which the
         box lives on, concurrent `O_APPEND` writes overwrite each other --
         measured, two writers of 64 KiB blocks lost ~13% of them, and a fanout
-        capture silently missed whole chunks. The temp directory is local both
-        on the host and in the container (a tmpfs there).
+        capture silently missed whole chunks. The system temp directory is local
+        both on the host and in the container (a tmpfs there).
+
+        The *system* one, not whatever rbx points `tempfile` at: that is under
+        the home directory, which can be NFS -- where concurrent appends are not
+        atomic either. The CLI exports the original as `RBX_SYSTEM_TMPDIR` (see
+        `rbx.box.tempdirs`); this is a small scratch file, gone once copied.
         """
         if merged_capture is None:
             yield None
             return
-        fd, scratch = tempfile.mkstemp(prefix='rbx-capture-', suffix='.pio')
+        fd, scratch = tempfile.mkstemp(
+            prefix='rbx-capture-',
+            suffix='.pio',
+            dir=os.environ.get('RBX_SYSTEM_TMPDIR') or None,
+        )
         try:
             # The prefix header the '.pio' parser expects; the tees then append
             # their marked lines.

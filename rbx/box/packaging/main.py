@@ -6,7 +6,7 @@ import syncer
 import typer
 
 from rbx import annotations, console
-from rbx.box import environment, package
+from rbx.box import environment, package, tempdirs
 from rbx.box.naming import get_problem_name_with_contest_info
 from rbx.box.packaging.packager import run_packager
 
@@ -273,7 +273,9 @@ async def moj(
 
     # The tree is what gets uploaded, so it has to outlive `run_packager` --
     # which otherwise builds into a temp dir of its own and returns only the zip.
-    with tempfile.TemporaryDirectory(prefix='rbx-moj-upload-') as tmp:
+    with tempfile.TemporaryDirectory(
+        prefix='rbx-moj-upload-', dir=tempdirs.problem_tmp()
+    ) as tmp:
         directory = pathlib.Path(tmp) / 'package'
         await run_packager(
             MojPackager,

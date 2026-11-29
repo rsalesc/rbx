@@ -6,7 +6,7 @@ import syncer
 import typer
 
 from rbx import annotations, console
-from rbx.box import cd, environment, limits_info, package, package_utils
+from rbx.box import cd, environment, limits_info, package, package_utils, tempdirs
 from rbx.box.contest import build_contest_statements, contest_package
 from rbx.box.packaging.packager import (
     BaseContestPackager,
@@ -76,7 +76,7 @@ async def run_contest_packager(
 
     # Build contest-level package.
     with (
-        tempfile.TemporaryDirectory() as td,
+        tempfile.TemporaryDirectory(dir=tempdirs.contest_tmp()) as td,
         limits_info.use_profile(contest_packager_cls.name()),
     ):
         result_path = packager.package(

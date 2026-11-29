@@ -1,4 +1,3 @@
-import atexit
 import contextlib
 import dataclasses
 import enum
@@ -746,17 +745,6 @@ def format_size(size_bytes: int) -> str:
     return f'{size_bytes / 1024**3:.2f} GiB'
 
 
-_temp_session_dir: Optional[pathlib.Path] = None
-
-
-def _get_temp_session_dir() -> pathlib.Path:
-    global _temp_session_dir
-    if _temp_session_dir is None:
-        _temp_session_dir = pathlib.Path(tempfile.mkdtemp(prefix='rbx-session-'))
-        atexit.register(shutil.rmtree, _temp_session_dir, ignore_errors=True)
-    return _temp_session_dir
-
-
 def _is_macos() -> bool:
     return sys.platform == 'darwin'
 
@@ -774,9 +762,18 @@ def _is_wsl() -> bool:
         return False
 
 
+def _external_env():
+    """The environment for a program that may outlive rbx: TMPDIR as it was
+    before rbx redirected it, not a temp session removed when rbx exits."""
+    from rbx.box import tempdirs
+
+    return tempdirs.external_env()
+
+
 def start_file(path: pathlib.Path):
+    env = _external_env()
     if _is_macos():
-        subprocess.call(('open', str(path)))
+        subprocess.call(('open', str(path)), env=env)
     elif _is_windows():
         os.startfile(str(path))
     elif _is_wsl():
@@ -786,16 +783,20 @@ def start_file(path: pathlib.Path):
             .strip()
         )
         subprocess.call(
-            ['powershell.exe', '-NoProfile', '-Command', 'Start-Process', wsl_path]
+            ['powershell.exe', '-NoProfile', '-Command', 'Start-Process', wsl_path],
+            env=env,
         )
     else:  # linux variants
-        subprocess.call(('xdg-open', str(path)))
+        subprocess.call(('xdg-open', str(path)), env=env)
 
 
 def start_symlinkable_file(path: pathlib.Path):
-    session_dir = _get_temp_session_dir()
-    # Create a unique subdirectory for this file to avoid conflicts
-    temp_dir = pathlib.Path(tempfile.mkdtemp(dir=session_dir))
+    from rbx.box import tempdirs
+
+    # Not removed when rbx exits: `open` and `xdg-open` return at once and the
+    # viewer reads the file later. The viewer folder prunes day-old entries.
+    # A unique subdirectory per file, to keep its name without conflicts.
+    temp_dir = pathlib.Path(tempfile.mkdtemp(dir=tempdirs.viewer_tmp()))
 
     # We want to preserve the name of the file
     temp_path = temp_dir / path.name

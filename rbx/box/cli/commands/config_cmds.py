@@ -100,6 +100,12 @@ def clear(global_cache: bool = typer.Option(False, '--global', '-g')):
         cli_cache.clean_cache_dir(
             global_package.get_global_cache_dir_path(), 'Global cache'
         )
+        # Temp sessions of rbx runs that were killed, and day-old files handed
+        # to viewers. Live sessions are never touched.
+        from rbx.box import tempdirs
+
+        tempdirs.prune_dead_sessions(tempdirs.global_root())
+        tempdirs.prune_viewer_files()
         cleared = True
 
     closest_package = cd.find_package()

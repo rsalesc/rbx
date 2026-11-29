@@ -38,7 +38,7 @@ import typer
 from pydantic import ValidationError
 
 from rbx import console, utils
-from rbx.box import environment, package, tasks, timing_config
+from rbx.box import environment, package, tasks, tempdirs, timing_config
 from rbx.box.code import find_language
 from rbx.box.deferred import Deferred
 from rbx.box.exception import RbxException
@@ -495,7 +495,12 @@ async def fetch_compile_report(
     if found is None:
         return None
     host, report = found
-    with tempfile.TemporaryDirectory(prefix='rbx-moj-report-') as tmp:
+    with tempfile.TemporaryDirectory(
+        # `nearest`, not `problem`: a module-level helper with no problem of its
+        # own to require.
+        prefix='rbx-moj-report-',
+        dir=tempdirs.nearest_tmp(),
+    ) as tmp:
         out = pathlib.Path(tmp) / 'report.html'
         try:
             await cli.calib_report(result.moj_id, host, report, out)
@@ -692,7 +697,9 @@ class MojRunner:
         # skipped: it is cheap (copying built tests, amalgamating the checker) and
         # it is what the fast path compares against. The expensive half is the
         # upload and the calibration, which is what gets skipped.
-        with tempfile.TemporaryDirectory(prefix='rbx-moj-probe-') as tmp:
+        with tempfile.TemporaryDirectory(
+            prefix='rbx-moj-probe-', dir=tempdirs.problem_tmp()
+        ) as tmp:
             # Both live inside the temp dir on purpose. `package()` also writes a
             # `.zip` of the tree into `build_path` and returns its path, while
             # `moj upload` wants the *directory*; putting the archive somewhere
@@ -833,7 +840,9 @@ class MojRunner:
         }
 
         elapsed = _Elapsed()
-        with tempfile.TemporaryDirectory(prefix='rbx-moj-kattis-') as tmp:
+        with tempfile.TemporaryDirectory(
+            prefix='rbx-moj-kattis-', dir=tempdirs.problem_tmp()
+        ) as tmp:
             root = pathlib.Path(tmp)
             build_path = root / 'build'
             package_path = root / 'package'
@@ -1513,7 +1522,9 @@ class MojRunner:
         """Queue one solution with `moj testrun` and return the run id."""
         assert self._moj_id is not None
 
-        with tempfile.TemporaryDirectory(prefix='rbx-moj-testrun-') as tmp:
+        with tempfile.TemporaryDirectory(
+            prefix='rbx-moj-testrun-', dir=tempdirs.problem_tmp()
+        ) as tmp:
             # The **basename is load-bearing**: `moj testrun` sends
             # `filename: basename(sol)` and the server picks the language off the
             # extension. Writing the amalgamated bytes to `solution.cpp` would
