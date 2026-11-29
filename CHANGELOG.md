@@ -1,3 +1,13 @@
+## 2.9.0 (2026-11-29)
+
+### Feat
+
+- **tempdirs**: keep rbx temp files in the problem and global caches (#1056)
+
+### Fix
+
+- **sandbox**: remove sandbox boxes and probe dirs when a run fails (#1054)
+
 ## 2.8.4 (2026-11-29)
 
 ### Fix
