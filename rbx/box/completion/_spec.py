@@ -4202,7 +4202,7 @@ SPEC = {
         {
             'children': [
                 {
-                    'help': None,
+                    'help': 'Convert a problem package between judge...',
                     'is_group': False,
                     'name': 'convert',
                     'panel': None,
@@ -4216,7 +4216,7 @@ SPEC = {
                             'value': {'kind': 'path', 'path': 'file'},
                         },
                         {
-                            'help': 'The format to convert from.',
+                            'help': 'The format to convert from: polygon.',
                             'kind': 'option',
                             'multiple': False,
                             'names': ['-s', '--source'],
@@ -4224,7 +4224,8 @@ SPEC = {
                             'value': {'kind': 'none'},
                         },
                         {
-                            'help': 'The format to convert to.',
+                            'help': 'The format to convert to: polygon, boca, '
+                            'domjudge, moj or pkg.',
                             'kind': 'option',
                             'multiple': False,
                             'names': ['-d', '--dest'],

@@ -342,9 +342,24 @@ def select_statements(main_language: Optional[str] = None) -> StatementSelection
     `enunciado.pt.md` would be shipping a file nothing reads.
     """
     pkg = package.find_problem_package_or_die()
-    statements = pkg.expanded_statements
+    # The Markdown is converted from the statement's blocks, which only an rbx
+    # statement (rbxTeX, rbxMarkdown) has: a PDF (what a Polygon import falls
+    # back to), TeX or Markdown one cannot be turned into a MOJ statement.
+    skipped: List[tuple[Statement, str]] = [
+        (
+            statement,
+            'MOJ statements are converted from [item]rbxTeX[/item] or '
+            f'[item]rbxMarkdown[/item], and this one is [item]{statement.type.name}'
+            '[/item]',
+        )
+        for statement in pkg.expanded_statements
+        if not statement.type.is_rbx()
+    ]
+    statements = [
+        statement for statement in pkg.expanded_statements if statement.type.is_rbx()
+    ]
     if not statements:
-        return StatementSelection(main=None, translations={}, skipped=[])
+        return StatementSelection(main=None, translations={}, skipped=skipped)
 
     main, reason, warnings = _select_main(statements, main_language)
     main_moj_language = moj_language(main.language)
@@ -353,7 +368,6 @@ def select_statements(main_language: Optional[str] = None) -> StatementSelection
         main_moj_language != CANONICAL_LANGUAGE
     ):
         translations[main_moj_language] = main
-    skipped: List[tuple[Statement, str]] = []
     for statement in statements:
         if statement is main:
             continue
@@ -425,7 +439,26 @@ def get_display_title(main_language: Optional[str] = None) -> str:
     tooling moj summary` -- resolves through here, so they agree with the package
     that eventually gets built.
     """
-    return _title_of(get_main_statement(main_language))
+    main = get_main_statement(main_language)
+    if main is None:
+        language = _title_language_without_statement(main_language)
+        if language is not None:
+            return box_naming.get_problem_title(language)
+    return _title_of(main)
+
+
+def _title_language_without_statement(main_language: Optional[str]) -> Optional[str]:
+    """The title to show when no statement ships, picked as the main statement
+    would have been: `--language`, else the Portuguese one, since MOJ serves
+    `display_title` as Portuguese. None leaves it to `_title_of`, which takes a
+    lone title and refuses to guess among several."""
+    pkg = package.find_problem_package_or_die()
+    if main_language is not None and main_language in pkg.titles:
+        return main_language
+    for language in pkg.titles:
+        if moj_language(language) == CANONICAL_LANGUAGE:
+            return language
+    return None
 
 
 def get_translated_titles(main_language: Optional[str] = None) -> Dict[str, str]:
@@ -441,6 +474,8 @@ def get_translated_titles(main_language: Optional[str] = None) -> Dict[str, str]
     """
     pkg = package.find_problem_package_or_die()
     selection = select_statements(main_language)
+    if not selection.translations:
+        return {}
     display_title = _title_of(selection.main)
     titles = {}
     for language, statement in selection.translations.items():

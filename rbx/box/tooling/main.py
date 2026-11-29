@@ -24,15 +24,28 @@ app.add_typer(
 )
 
 
-@app.command('convert')
+@app.command(
+    'convert',
+    help='Convert a problem package between judge formats, e.g. a Polygon package '
+    'into a MOJ one. A MOJ package is left for MOJ to calibrate its time limits.',
+)
 @syncer.sync
 async def convert(
-    pkg: Annotated[pathlib.Path, typer.Argument(help='The package to convert.')],
+    pkg: Annotated[
+        pathlib.Path,
+        typer.Argument(help='The package to convert, as a zip or a directory.'),
+    ],
     source: Annotated[
-        str, typer.Option('-s', '--source', help='The format to convert from.')
+        str,
+        typer.Option('-s', '--source', help='The format to convert from: polygon.'),
     ],
     dest: Annotated[
-        str, typer.Option('-d', '--dest', help='The format to convert to.')
+        str,
+        typer.Option(
+            '-d',
+            '--dest',
+            help='The format to convert to: polygon, boca, domjudge, moj or pkg.',
+        ),
     ],
     output: Annotated[str, typer.Option('-o', '--output', help='The output path.')],
     language: Annotated[
