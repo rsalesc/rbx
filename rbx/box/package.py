@@ -266,8 +266,13 @@ async def get_digest_as_string(
 @contextlib.contextmanager
 def get_new_sandbox(root: pathlib.Path = pathlib.Path()) -> Iterator[SandboxBase]:
     sandbox = get_sandbox_type()(file_cacher=get_file_cacher(root), temp_dir=TEMP_DIR)
-    yield sandbox
-    sandbox.cleanup(delete=True)
+    # In a `finally`: a run that fails inside the block -- a full disk during a
+    # compile, say -- would otherwise strand its box, and the next retry would
+    # find even less room.
+    try:
+        yield sandbox
+    finally:
+        sandbox.cleanup(delete=True)
 
 
 @functools.cache

@@ -196,8 +196,11 @@ def get_new_global_sandbox() -> Iterator[SandboxBase]:
     sandbox = get_global_sandbox_type()(
         file_cacher=get_global_file_cacher(),
     )
-    yield sandbox
-    sandbox.cleanup(delete=True)
+    # See `package.get_new_sandbox`: the box must go on every way out.
+    try:
+        yield sandbox
+    finally:
+        sandbox.cleanup(delete=True)
 
 
 def clear_global_cache(
