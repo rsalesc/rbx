@@ -332,9 +332,6 @@ class FilesystemStorage(Storage):
             file_path: pathlib.Path = self.path / file.filename
             file_path.parent.mkdir(parents=True, exist_ok=True)
 
-            for key, value in file.metadata.items():
-                self._set_metadata(file.filename, key, value)
-
             if metadata is not None:
                 for key, value in metadata.items():
                     self._set_metadata(file.filename, key, value)
@@ -342,6 +339,13 @@ class FilesystemStorage(Storage):
             # Move it into place in the cache. Skip if it already exists, and
             # delete the temporary file instead.
             if not file_path.is_file():
+                # The pending file's own metadata (its compression) describes
+                # *these* bytes, so it is written only when they are the ones
+                # moved in. Written unconditionally, a writer that lost the race
+                # to one that compressed would mark a compressed file as plain,
+                # and every reader would get LZ4 bytes back.
+                for key, value in file.metadata.items():
+                    self._set_metadata(file.filename, key, value)
                 # There is a race condition here if someone else puts the file here
                 # between checking and renaming. Put it doesn't matter in practice,
                 # because rename will replace the file anyway (which should be

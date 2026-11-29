@@ -167,7 +167,9 @@ class FileCacher:
                 # Stage the link under a private name and move it in atomically
                 # so the entry is never observably missing.
                 temp_link_path = self.temp_dir / f'_link{os.urandom(8).hex()}'
-                temp_link_path.symlink_to(symlink)
+                # Absolute, like the link `put_file_from_fobj` makes: a
+                # relative target would resolve against `temp_dir`.
+                temp_link_path.symlink_to(symlink.absolute())
                 fd = temp_link_path.open('rb') if not cache_only else None
                 # temp_dir lives inside file_dir, so this rename stays on one
                 # filesystem and is atomic by POSIX requirement.
@@ -444,14 +446,28 @@ class FileCacher:
                 # Only store file when not in transient mode.
                 symlink_target: Optional[pathlib.Path] = None
                 if not grading_context.is_transient():
+                    wrote_it = False
                     with open(dst.name, 'rb') as src:
                         pending_file = await self.backend.create_file(digest)
                         if pending_file is not None:
                             storage.copyfileobj(src, pending_file.fd, self.CHUNK_SIZE)
-                            await self.backend.commit_file(pending_file, metadata)
+                            wrote_it = await self.backend.commit_file(
+                                pending_file, metadata
+                            )
                     try:
                         symlink_target = await self.backend.path_for_symlink(digest)
                     except KeyError:
+                        symlink_target = None
+                    if (
+                        symlink_target is not None
+                        and not wrote_it
+                        and digester.digest_file(symlink_target) != digest
+                    ):
+                        # The stored file predates this put (or another writer
+                        # won the race to store it) and does not hold these
+                        # bytes: edited in place through a symlink in `build/`,
+                        # say, or compressed while its metadata says otherwise.
+                        # The copy just written is the only correct one.
                         symlink_target = None
 
                 if symlink_target is not None:
