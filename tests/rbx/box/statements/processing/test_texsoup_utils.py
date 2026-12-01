@@ -1,3 +1,7 @@
+import pathlib
+import shutil
+import subprocess
+
 import pytest
 from TexSoup import TexSoup
 
@@ -531,7 +535,12 @@ def test_labeling_is_a_splice_not_a_round_trip():
     # TeX reads as something else; nothing outside the pictures may change.
     text = '\\def\\foo#1{x #1}\nCost \\$5: ' + PIC + ' % done\n'
     labeled = texsoup_utils.label_tikz_pictures(text, prefix='legend')
-    assert labeled == text.replace(PIC, r'\tikzsetnextfilename{legend_0}' + PIC)
+    assert labeled == text.replace(
+        PIC,
+        r'\tikzexternalenable\tikzsetnextfilename{legend_0}'
+        + PIC
+        + r'\tikzexternaldisable{}',
+    )
     assert texsoup_utils.substitute_labeled_tikz_pictures(labeled) == (
         text.replace(PIC, rf'\includegraphics{{{FIG}legend_0}}')
     )
@@ -539,6 +548,69 @@ def test_labeling_is_a_splice_not_a_round_trip():
     assert texsoup_utils.label_tikz_pictures('\\def\\foo#1{x}', 'x') == (
         '\\def\\foo#1{x}'
     )
+
+
+def test_labeling_wraps_the_setters_own_labels_once():
+    # The compile externalizes only wrapped pictures (#1050), so a label the
+    # setter wrote gets the markers too, and labeling again adds nothing.
+    text = 'A \\tikzsetnextfilename{mine}' + PIC + ' b'
+    labeled = texsoup_utils.label_tikz_pictures(text, prefix='legend')
+    assert labeled == (
+        'A \\tikzexternalenable\\tikzsetnextfilename{mine}'
+        + PIC
+        + '\\tikzexternaldisable{} b'
+    )
+    assert texsoup_utils.label_tikz_pictures(labeled, prefix='legend') == labeled
+    assert texsoup_utils.substitute_labeled_tikz_pictures(labeled) == (
+        f'A \\includegraphics{{{FIG}mine}} b'
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which('pdflatex') is None or shutil.which('kpsewhich') is None,
+    reason='needs pdflatex',
+)
+def test_externalization_leaves_unlabeled_pictures_alone(tmp_path: pathlib.Path):
+    # An enhanced tcolorbox (every tcolorbox since 6.3) and a wrapper
+    # environment open and close their picture in different macros, which the
+    # externalization collector cannot read (#1050). Only labeled pictures may
+    # be externalized -- even one inside such a box.
+    tcolorbox = subprocess.run(
+        ['kpsewhich', 'tcolorbox.sty'], capture_output=True, text=True
+    ).stdout.strip()
+    if not tcolorbox:
+        pytest.skip('needs tcolorbox')
+    body = (
+        '\\begin{tcolorbox}[enhanced]Box.\\end{tcolorbox}\n'
+        '\\begin{myfig}\\draw (0,0) -- (1,0);\\end{myfig}\n'
+        'Inline ' + PIC.replace('P', '\\draw (0,0) circle (1);') + ' text.\n'
+        '\\begin{tcolorbox}[enhanced]'
+        + PIC.replace('P', '\\fill (0,0) rectangle (1,1);')
+        + '\\end{tcolorbox}\n'
+    )
+    doc = (
+        '\\documentclass{article}\n\\usepackage[most]{tcolorbox}\n'
+        '\\newenvironment{myfig}{\\begin{tikzpicture}}{\\end{tikzpicture}}\n'
+        '\\begin{document}\n'
+        + texsoup_utils.label_tikz_pictures(body, prefix='legend')
+        + '\\end{document}\n'
+    )
+    tex = texsoup_utils.inject_in_preamble_text(
+        doc, texsoup_utils.EXTERNALIZATION_PREAMBLE
+    )
+    (tmp_path / texsoup_utils.EXTERNALIZATION_DIR).mkdir(parents=True)
+    (tmp_path / 'statement.tex').write_text(tex)
+    completed = subprocess.run(
+        ['pdflatex', '-shell-escape', '-interaction', 'nonstopmode', 'statement.tex'],
+        cwd=tmp_path,
+        capture_output=True,
+    )
+    assert completed.returncode == 0, completed.stdout.decode(errors='replace')
+    figures = tmp_path / texsoup_utils.EXTERNALIZATION_DIR
+    assert sorted(p.name for p in figures.glob('*.pdf')) == [
+        'legend_0.pdf',
+        'legend_1.pdf',
+    ]
 
 
 def test_pictures_inside_definitions_are_not_labeled():

@@ -299,8 +299,12 @@ def test_dump_survives_tikz_externalization_in_the_same_compile(
         '\\documentclass{article}\n'
         '\\newcommand{\\word}{hello}\n'
         '\\begin{document}\n'
-        '\\word\\ \\tikzsetnextfilename{legend_0}'
-        '\\begin{tikzpicture}\\draw (0,0) -- (1,1);\\end{tikzpicture}\n'
+        '\\word\\ '
+        + texsoup_utils.label_tikz_pictures(
+            '\\begin{tikzpicture}\\draw (0,0) -- (1,1);\\end{tikzpicture}',
+            prefix='legend',
+        )
+        + '\n'
         '\\end{document}\n'
     )
     tex = texsoup_utils.inject_in_preamble_text(
